@@ -1,0 +1,328 @@
+/* League Ledger core: teams, import batches, and every stat. No DOM in here. */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.Core = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+  const PH = { R: 0, S: 100, P: 200 };
+  const key = (ph, wk) => PH[ph] + wk;
+  const unkey = k => k >= 200 ? { ph: "P", wk: k - 200 } : k >= 100 ? { ph: "S", wk: k - 100 } : { ph: "R", wk: k };
+  function weekLabel(ph, wk, short) {
+    if (ph === "R") return short ? "Wk " + wk : "Week " + wk;
+    if (ph === "S") return short ? (wk === 1 ? "CCG" : "SE" + wk) : (wk === 1 ? "Conference championships" : "Season end " + wk);
+    return short ? "PS" + wk : "Postseason " + wk;
+  }
+  const norm = s => String(s || "").toUpperCase().replace(/[’'`]/g, "'").replace(/\s+/g, " ").trim();
+  const squash = s => norm(s).replace(/[^A-Z0-9]/g, "");
+  const hex = v => { const s = (typeof v === "number" ? String(Math.round(v)).padStart(6, "0") : String(v || "")).replace(/[^0-9a-f]/gi, "").toUpperCase(); return s.length === 6 ? s : null; };
+  const NEUTRAL = ["5B6B82", "C7CFDB"];
+
+  // ---------- Teams from uniforms.xlsx rows (array of objects keyed by header) ----------
+  function teamsFromRows(rows) {
+    const out = [];
+    for (const r of rows) {
+      const name = String(r["Team Name"] || "").trim(), code = String(r["Team Code"] || "").trim();
+      if (!name || !code) continue;
+      const jer = hex(r["Home Jersey"]), sle = hex(r["Home Sleeve"]), pan = hex(r["Home Pants"]);
+      const unset = !jer || (jer === "FFFFFF" && (sle || "FFFFFF") === "FFFFFF" && (pan || "FFFFFF") === "FFFFFF");
+      let c1 = jer, c2 = sle && sle !== jer ? sle : pan;
+      if (unset || !c2) { c1 = unset ? NEUTRAL[0] : c1; c2 = unset ? NEUTRAL[1] : (c1 === "FFFFFF" ? "1F2937" : "FFFFFF"); }
+      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, colorsSet: !unset });
+    }
+    return out;
+  }
+
+  // ---------- Database shape ----------
+  function emptyDB() { return { v: 1, reg: [], nextId: 1, games: [], ranks: {}, ts: {}, brackets: {}, batches: [], sheet: [] }; }
+
+  // Match the current sheet onto permanent IDs: code first, then name.
+  function syncTeams(db, sheet) {
+    const report = { added: [], renamed: [], recoded: [], orphans: [] };
+    const used = new Set(); const byId = {};
+    for (const t of sheet) {
+      let r = db.reg.find(r => !used.has(r.id) && norm(r.code) === norm(t.code));
+      if (r) { if (norm(r.name) !== norm(t.name)) { report.renamed.push(r.name + " → " + t.name); r.names = [...new Set([...(r.names || [r.name]), t.name])]; r.name = t.name; } }
+      else {
+        r = db.reg.find(r => !used.has(r.id) && norm(r.name) === norm(t.name));
+        if (r) { report.recoded.push(r.code + " → " + t.code + " (" + t.name + ")"); r.codes = [...new Set([...(r.codes || [r.code]), t.code])]; r.code = t.code; }
+        else { r = { id: "t" + db.nextId++, code: t.code, name: t.name, codes: [t.code], names: [t.name] }; db.reg.push(r); report.added.push(t.name); }
+      }
+      used.add(r.id); byId[r.id] = { ...t, id: r.id, active: true };
+    }
+    for (const r of db.reg) if (!used.has(r.id)) { report.orphans.push(r.name); byId[r.id] = { id: r.id, name: r.name, code: r.code, conf: "—", level: "FBS", c1: NEUTRAL[0], c2: NEUTRAL[1], colorsSet: false, active: false }; }
+    db.sheet = sheet;
+    return { teams: byId, report };
+  }
+
+  // ---------- Resolving screen text to teams ----------
+  function resolver(db, teams) {
+    const list = Object.values(teams);
+    const byCode = {}, byName = {}, bySq = {};
+    for (const t of list) if (t.active) { byCode[norm(t.code)] = t.id; byName[norm(t.name)] = t.id; bySq[squash(t.name)] = t.id; }
+    for (const r of db.reg) { for (const c of r.codes || [r.code]) if (!byCode[norm(c)]) byCode[norm(c)] = r.id; for (const n of r.names || [r.name]) if (!byName[norm(n)]) byName[norm(n)] = r.id; }
+    const lev = (a, b) => { const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9; const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; };
+    return {
+      code(s) { const k = norm(s); if (byCode[k]) return byCode[k]; const sq = k.replace(/[^A-Z0-9]/g, ""); const hit = Object.keys(byCode).filter(c => c.replace(/[^A-Z0-9]/g, "") === sq); return hit.length === 1 ? byCode[hit[0]] : null; },
+      name(s) {
+        const k = norm(s); if (byName[k]) return byName[k]; const sq = squash(s); if (bySq[sq]) return bySq[sq];
+        if (sq.length >= 6) { const pre = Object.keys(bySq).filter(n => n.startsWith(sq)); if (pre.length === 1) return bySq[pre[0]]; }
+        const near = Object.keys(bySq).filter(n => lev(n, sq) <= 1); return near.length === 1 ? bySq[near[0]] : null;
+      },
+      any(s) { return this.code(s) || this.name(s); }
+    };
+  }
+
+  // ---------- Build an import batch from parsed screens ----------
+  function buildBatch(db, teams, parsed, opts) {
+    opts = opts || {};
+    const R = resolver(db, teams); const issues = []; const warn = m => issues.push({ level: "warn", msg: m }); const err = m => issues.push({ level: "error", msg: m });
+    const unknown = parsed.filter(p => p.kind === "unknown");
+    unknown.forEach(p => warn((p.file ? p.file + ": " : "") + (p.error || "Unrecognized screenshot") + " (skipped)"));
+    const rankScreens = parsed.filter(p => p.kind === "rankings");
+    const weekScreens = parsed.filter(p => ["schedule", "titled", "bracket"].includes(p.kind));
+    const groups = {}; weekScreens.forEach(p => { const k = key(p.phase, p.week); (groups[k] = groups[k] || []).push(p); });
+    const gk = Object.keys(groups).map(Number);
+    if (gk.length > 1) err("These screenshots are from more than one week (" + gk.map(k => { const u = unkey(k); return weekLabel(u.ph, u.wk); }).join(", ") + "). Upload one week at a time.");
+    let k = gk.length ? gk[0] : null;
+    if (k === null && opts.key != null) k = opts.key;
+    // Year
+    const years = new Set(rankScreens.map(p => p.year)); weekScreens.forEach(p => (p.games || []).forEach(g => g.year && years.add(g.year)));
+    let year = opts.year || (years.size === 1 ? [...years][0] : null);
+    if (years.size > 1) err("Screenshots show different years: " + [...years].join(", "));
+    if (!year) warn("No year on these screenshots (rankings pages show it). Pick the year below.");
+    // Pages
+    const pages = {};
+    for (const p of weekScreens) { const t = p.kind === "schedule" ? "schedule" : "post"; pages[t] = pages[t] || { total: p.pages, seen: {} }; if (pages[t].seen[p.page]) p.dup = true; pages[t].seen[p.page] = p; pages[t].total = Math.max(pages[t].total, p.pages); }
+    const missing = [];
+    for (const t in pages) for (let i = 1; i <= pages[t].total; i++) if (!pages[t].seen[i]) missing.push(i);
+    if (missing.length) warn("Missing page" + (missing.length > 1 ? "s " : " ") + missing.join(", ") + " of " + Object.values(pages)[0].total + ".");
+    const dups = weekScreens.filter(p => p.dup).length; if (dups) warn(dups + " duplicate page" + (dups > 1 ? "s" : "") + " ignored.");
+    const uk = k === null ? { ph: "R", wk: 0 } : unkey(k);
+    // Rankings
+    let ranks = null, rankTab = null;
+    if (rankScreens.length) {
+      const tabs = new Set(rankScreens.map(p => p.tab)); rankTab = tabs.size === 1 ? [...tabs][0] : "major";
+      if (tabs.size > 1) warn("Got both Major and Minor ranking pages; using each separately.");
+      ranks = {};
+      for (const p of rankScreens) for (const r of p.ranks) {
+        const id = R.name(r.name);
+        const row = { r: r.rank, prev: r.prev, name: r.name, t: id, w: r.w, l: r.l, unsure: r.unsure };
+        (ranks[p.tab] = ranks[p.tab] || {})[r.rank] = row;
+      }
+      for (const tab in ranks) {
+        const rs = Object.values(ranks[tab]).sort((a, b) => a.r - b.r); ranks[tab] = rs;
+        const max = rs.length ? rs[rs.length - 1].r : 0; const gaps = []; for (let i = 1; i <= max; i++) if (!ranks[tab].find(x => x.r === i)) gaps.push(i);
+        if (gaps.length) warn("Rankings (" + tab + ") are missing rank" + (gaps.length > 1 ? "s " : " ") + gaps.join(", ") + ".");
+      }
+    }
+    // Games
+    const games = [];
+    const push = (g, raw) => { g.raw = raw; games.push(g); };
+    const brackets = {};
+    for (const p of weekScreens) {
+      if (p.dup) continue;
+      if (p.kind === "schedule") for (const g of p.games) {
+        if (g.bad) { push({ ph: uk.ph, wk: uk.wk, a: null, h: null, as: null, hs: null, type: "reg", neutral: false, bad: true }, g.raw); continue; }
+        push({ ph: uk.ph, wk: uk.wk, a: R.code(g.away), h: R.code(g.home), at: g.away, ht: g.home, as: g.as, hs: g.hs, type: uk.ph === "R" ? "reg" : "post", neutral: false, unsure: g.unsure }, g.raw);
+      }
+      if (p.kind === "titled") for (const g of p.games) {
+        if (g.bad) { push({ ph: uk.ph, wk: uk.wk, a: null, h: null, type: "post", bad: true, title: g.title }, g.raw); continue; }
+        const a = R.any(g.away), h = R.any(g.home); const atHome = g.atHome ? R.any(g.atHome) : null;
+        let neutral = !g.atHome; let A = a, H = h, as = g.as, hs = g.hs;
+        if (atHome && atHome === a) { A = h; H = a; as = g.hs; hs = g.as; }
+        push({ ph: uk.ph, wk: uk.wk, a: A, h: H, at: atHome === a ? g.home : g.away, ht: atHome === a ? g.away : g.home, as, hs, neutral, title: titleCase(g.title), loc: g.loc, type: uk.ph === "S" ? "conf" : "bowl", unsure: g.unsure }, g.raw);
+      }
+      if (p.kind === "bracket") {
+        for (const g of p.games) {
+          const t = R.code(g.away), b = R.code(g.home);
+          push({ ph: uk.ph, wk: uk.wk, a: t, h: b, at: g.away, ht: g.home, as: g.as, hs: g.hs, neutral: true, type: "po", r1: true, slotTop: true, unsure: g.unsure }, `${g.away} ${g.as} ${g.hs} ${g.home}`);
+        }
+        for (const pr of p.pairs || []) { const t = R.code(pr.top), b = R.code(pr.bottom); const lvl = (teams[t] || teams[b] || {}).level || "FBS"; const br = brackets[lvl] = brackets[lvl] || { r1: [], teams: [], labels: {} }; [t, b].forEach(x => x && br.teams.push(x)); if (pr.label && t && b) br.labels[[t, b].sort().join("|")] = titleCase(pr.label); }
+        for (const g of p.games) { const t = R.code(g.away), b = R.code(g.home); const lvl = (teams[t] || teams[b] || {}).level || "FBS"; const br = brackets[lvl] = brackets[lvl] || { r1: [], teams: [], labels: {} }; [t, b].forEach(x => { if (x) { br.teams.push(x); br.r1.push(x); } }); }
+      }
+    }
+    for (const l in brackets) { brackets[l].teams = [...new Set(brackets[l].teams)]; brackets[l].r1 = [...new Set(brackets[l].r1)]; }
+    // Postseason classification needs the year's bracket (this upload plus anything saved).
+    const yb = mergeBrackets((db.brackets || {})[year] || {}, brackets);
+    const inBracket = id => Object.keys(yb).find(l => yb[l].teams.includes(id));
+    for (const g of games) {
+      if (g.bad || !g.a || !g.h) continue;
+      if (g.type === "bowl" && inBracket(g.a) && inBracket(g.a) === inBracket(g.h)) g.type = "po";
+      if (g.type === "po") {
+        g.level = inBracket(g.a) || inBracket(g.h) || (teams[g.a] || {}).level;
+        const lab = yb[g.level] && yb[g.level].labels[[g.a, g.h].sort().join("|")]; if (lab && !g.title) g.title = lab;
+        if (g.r1 && g.level === "FBS" && year) {
+          // Higher seed hosts the first round: use the latest major rankings before this week.
+          const seedR = seedRanks(db, year, k, ranks);
+          const ra = seedR[g.a] || 99, rh = seedR[g.h] || 99;
+          if (ra === 99 && rh === 99) g.neutral = true; else { g.neutral = false; if (ra < rh) { [g.a, g.h] = [g.h, g.a]; [g.as, g.hs] = [g.hs, g.as]; [g.at, g.ht] = [g.ht, g.at]; } }
+        }
+        delete g.r1; delete g.slotTop;
+      }
+    }
+    // Issues per game
+    games.forEach((g, i) => {
+      g.i = i;
+      if (g.bad) err(`Couldn't read a game line: "${g.raw}"`);
+      else if (!g.a || !g.h) err(`Unknown team in "${g.raw}"`);
+      else if (g.unsure) warn(`Low confidence reading "${g.raw}" — check it.`);
+      if (g.a && g.h && g.a === g.h) err(`Same team on both sides: "${g.raw}"`);
+    });
+    if (ranks) for (const tab in ranks) ranks[tab].forEach(r => { if (!r.t) err(`Unknown team in rankings: "${r.name}"`); });
+    const batch = { year, k, ph: uk.ph, wk: uk.wk, games, ranks, rankTab, brackets, issues, files: parsed.length };
+    if (year && ranks && ranks.major) batch.checks = checkRecords(db, batch);
+    return batch;
+  }
+  function titleCase(s) { return String(s || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Sec|Acc|Aac|Mac|Fbs|Fcs|Asun|Ccg)\b/g, m => m.toUpperCase()); }
+  function mergeBrackets(a, b) { const out = JSON.parse(JSON.stringify(a || {})); for (const l in b) { const o = out[l] = out[l] || { r1: [], teams: [], labels: {} }; o.teams = [...new Set([...o.teams, ...b[l].teams])]; o.r1 = [...new Set([...o.r1, ...b[l].r1])]; Object.assign(o.labels, b[l].labels); } return out; }
+  function seedRanks(db, year, k, batchRanks) {
+    const ks = Object.keys(db.ranks).filter(x => x.startsWith(year + "|")).map(x => +x.split("|")[1]).filter(x => x < k).sort((a, b) => b - a);
+    const src = ks.length && db.ranks[year + "|" + ks[0]].major ? db.ranks[year + "|" + ks[0]].major : (batchRanks && batchRanks.major) || [];
+    const m = {}; src.forEach(r => { if (r.t) m[r.t] = r.r; }); return m;
+  }
+  // Compare poll W-L with the record from games through this week.
+  function checkRecords(db, batch) {
+    const out = { ok: 0, bad: [] };
+    const all = db.games.filter(g => g.y === batch.year && key(g.ph, g.wk) <= batch.k && !(key(g.ph, g.wk) === batch.k));
+    const mine = batch.games.filter(g => g.a && g.h && !g.bad);
+    const rec = {}; const add = (t, w) => { rec[t] = rec[t] || [0, 0]; rec[t][w ? 0 : 1]++; };
+    for (const g of [...all, ...mine]) { if (g.as === g.hs) continue; add(g.a, g.as > g.hs); add(g.h, g.hs > g.as); }
+    for (const r of batch.ranks.major) { if (!r.t) continue; const c = rec[r.t] || [0, 0]; if (c[0] === r.w && c[1] === r.l) out.ok++; else out.bad.push({ name: r.name, poll: r.w + "-" + r.l, games: c[0] + "-" + c[1] }); }
+    return out;
+  }
+
+  // Save a reviewed batch. Replaces games already saved for that week (R/S) or the same matchup (postseason).
+  function commit(db, teams, batch) {
+    const id = "b" + Date.now(); const y = batch.year; const k = batch.k;
+    const good = batch.games.filter(g => !g.bad && g.a && g.h && g.a !== g.h && Number.isFinite(g.as) && Number.isFinite(g.hs));
+    let replaced = 0, added = 0, dupes = 0;
+    for (const g of good) {
+      const rec = { y, ph: g.ph, wk: g.wk, a: g.a, h: g.h, as: g.as, hs: g.hs, n: g.neutral ? 1 : 0, t: g.type, b: id };
+      if (g.title) rec.ti = g.title; if (g.loc) rec.lo = g.loc; if (g.level) rec.lv = g.level;
+      const pair = [g.a, g.h].sort().join("|");
+      let idx = -1;
+      if (g.ph === "P") idx = db.games.findIndex(x => x.y === y && x.ph === "P" && [x.a, x.h].sort().join("|") === pair);
+      else idx = db.games.findIndex(x => x.y === y && x.ph === g.ph && x.wk === g.wk && [x.a, x.h].sort().join("|") === pair);
+      if (idx >= 0) {
+        const old = db.games[idx];
+        if (g.ph === "P" && old.wk < g.wk) { // keep the original week; fill in venue/title if this copy has them
+          if (!old.ti && rec.ti) old.ti = rec.ti; if (!old.lo && rec.lo) { old.lo = rec.lo; old.n = rec.n; if (rec.n === 0) { old.a = rec.a; old.h = rec.h; old.as = rec.as; old.hs = rec.hs; } } dupes++; continue;
+        }
+        db.games[idx] = rec; replaced++;
+      } else { db.games.push(rec); added++; }
+    }
+    if (batch.ranks) { const rk = y + "|" + k; db.ranks[rk] = db.ranks[rk] || {}; for (const tab in batch.ranks) db.ranks[rk][tab] = batch.ranks[tab].map(r => ({ r: r.r, p: r.prev, t: r.t, w: r.w, l: r.l })).filter(r => r.t); db.ranks[rk].b = id; }
+    if (Object.keys(batch.brackets || {}).length) db.brackets[y] = mergeBrackets(db.brackets[y], batch.brackets);
+    // Snapshot each team's conference and level for this season.
+    db.ts[y] = db.ts[y] || {}; for (const t of Object.values(teams)) if (t.active) db.ts[y][t.id] = { c: t.conf, l: t.level };
+    db.games.sort((a, b) => a.y - b.y || key(a.ph, a.wk) - key(b.ph, b.wk));
+    db.batches.push({ id, y, k, at: new Date().toISOString(), added, replaced, dupes, ranks: !!batch.ranks });
+    return { id, added, replaced, dupes };
+  }
+  function removeBatch(db, id) {
+    db.games = db.games.filter(g => g.b !== id);
+    for (const rk in db.ranks) if (db.ranks[rk].b === id) delete db.ranks[rk];
+    db.batches = db.batches.filter(b => b.id !== id);
+  }
+
+  // ---------- Stats ----------
+  function stats(db, teams) {
+    const S = { teams, years: [...new Set(db.games.map(g => g.y))].sort((a, b) => a - b) };
+    const T = id => teams[id] || { id, name: id, code: id, conf: "—", level: "FBS", c1: NEUTRAL[0], c2: NEUTRAL[1] };
+    S.T = T;
+    const confOf = (y, id) => ((db.ts[y] || {})[id] || {}).c || T(id).conf;
+    const levelOf = (y, id) => ((db.ts[y] || {})[id] || {}).l || T(id).level;
+    S.confOf = confOf; S.levelOf = levelOf;
+    // Rankings lookup
+    const rankKeys = {}; for (const rk in db.ranks) { const [y, k] = rk.split("|").map(Number); (rankKeys[y] = rankKeys[y] || []).push(k); }
+    for (const y in rankKeys) rankKeys[y].sort((a, b) => a - b);
+    S.rankKeys = rankKeys;
+    S.poll = (y, k, tab) => ((db.ranks[y + "|" + k] || {})[tab || "major"]) || [];
+    // Rank going into a game (latest poll before that week).
+    const rankBefore = (y, k, id) => { const ks = (rankKeys[y] || []).filter(x => x < k); if (!ks.length) return null; const r = S.poll(y, ks[ks.length - 1]).find(r => r.t === id); return r ? r.r : null; };
+    S.rankBefore = rankBefore;
+    const finalPoll = y => { const ks = rankKeys[y] || []; return ks.length ? S.poll(y, ks[ks.length - 1]) : []; };
+    S.finalPoll = finalPoll;
+    // Normalized game list with derived fields.
+    const G = db.games.map((g, i) => {
+      const k = key(g.ph, g.wk);
+      const o = { ...g, i, k, conf: g.ph === "R" && confOf(g.y, g.a) === confOf(g.y, g.h) && confOf(g.y, g.a) !== "Independent", ar: rankBefore(g.y, k, g.a), hr: rankBefore(g.y, k, g.h), margin: Math.abs(g.as - g.hs) };
+      o.w = g.as > g.hs ? g.a : g.hs > g.as ? g.h : null; o.l = o.w === g.a ? g.h : o.w === g.h ? g.a : null;
+      o.cross = levelOf(g.y, g.a) !== levelOf(g.y, g.h);
+      return o;
+    });
+    S.games = G;
+    // Playoff rounds per year/level.
+    const RN = { FBS: ["First round", "Quarterfinal", "Semifinal", "Final"], FCS: ["First round", "Second round", "Quarterfinal", "Semifinal", "Final"] };
+    S.champs = {};
+    for (const y of S.years) {
+      const br = (db.brackets || {})[y] || {};
+      for (const lv of ["FBS", "FCS"]) {
+        const ps = G.filter(g => g.y === y && g.t === "po" && (g.lv || levelOf(y, g.a)) === lv).sort((a, b) => a.k - b.k);
+        if (!ps.length) continue;
+        const r1 = new Set((br[lv] || {}).r1 || []); const wins = {};
+        const names = RN[lv]; const entry = id => r1.size ? (r1.has(id) ? 0 : 1) : 0;
+        for (const g of ps) {
+          const ri = Math.max(entry(g.a) + (wins[g.a] || 0), entry(g.h) + (wins[g.h] || 0));
+          g.round = names[Math.min(ri, names.length - 1)]; g.ri = ri; g.lastRound = ri >= names.length - 1;
+          if (g.w) wins[g.w] = (wins[g.w] || 0) + 1;
+        }
+        const fin = ps.filter(g => g.lastRound).pop();
+        if (fin && fin.w) S.champs[y] = { ...(S.champs[y] || {}), [lv]: { t: fin.w, g: fin } };
+      }
+    }
+    G.forEach(g => { g.label = g.t === "reg" ? weekLabel(g.ph, g.wk, true) : g.t === "conf" ? "Conf. title" : g.t === "po" ? (g.round || "Playoff") : g.t === "bowl" ? (g.ti || "Bowl") : weekLabel(g.ph, g.wk, true); g.post = g.t !== "reg"; });
+    // Per team per season
+    const ts = {};
+    const row = (id, y) => { const k = id + "|" + y; return ts[k] = ts[k] || { id, y, w: 0, l: 0, tie: 0, pf: 0, pa: 0, cw: 0, cl: 0, hw: 0, hl: 0, aw: 0, al: 0, nw: 0, nl: 0, pw: 0, pl: 0, games: [], confChamp: false, bowl: null, playoff: null, champ: false }; };
+    for (const g of G) {
+      for (const side of ["a", "h"]) {
+        const id = g[side], opp = side === "a" ? g.h : g.a, us = side === "a" ? g.as : g.hs, them = side === "a" ? g.hs : g.as;
+        const r = row(id, g.y); r.pf += us; r.pa += them; r.games.push(g);
+        const res = us > them ? "w" : us < them ? "l" : "t"; if (res === "w") r.w++; else if (res === "l") r.l++; else r.tie++;
+        if (g.conf) { if (res === "w") r.cw++; else if (res === "l") r.cl++; }
+        const loc = g.n ? "n" : side === "h" ? "h" : "a"; if (res !== "t") r[loc + res]++;
+        if (g.post) { if (res === "w") r.pw++; else if (res === "l") r.pl++; }
+        if (g.t === "conf" && res === "w") r.confChamp = true;
+        if (g.t === "bowl") r.bowl = { res, g, opp };
+        if (g.t === "po") r.playoff = { round: g.round, res, g, opp };
+      }
+    }
+    for (const y in S.champs) for (const lv in S.champs[y]) { const r = ts[S.champs[y][lv].t + "|" + y]; if (r) r.champ = true; }
+    for (const k in ts) { const r = ts[k]; const fp = finalPoll(r.y).find(x => x.t === r.id); r.finalRank = fp ? fp.r : null; r.conf = confOf(r.y, r.id); r.level = levelOf(r.y, r.id); r.pct = (r.w + r.l) ? r.w / (r.w + r.l) : 0;
+      r.weeksRanked = 0; r.weeksTop = 0; r.best = null; for (const k2 of rankKeys[r.y] || []) { const p = S.poll(r.y, k2).find(x => x.t === r.id); if (p) { r.weeksRanked++; if (p.r === 1) r.weeksTop++; if (!r.best || p.r < r.best) r.best = p.r; } } }
+    S.ts = ts; S.season = (id, y) => ts[id + "|" + y] || null;
+    // Ratings (simple rating system per season): margin capped at 24, iterated with opponents' ratings.
+    S.rating = {};
+    for (const y of S.years) {
+      const gy = G.filter(g => g.y === y); const ids = [...new Set(gy.flatMap(g => [g.a, g.h]))];
+      const rt = {}; ids.forEach(id => rt[id] = 0); const opps = {}; const marg = {};
+      ids.forEach(id => { opps[id] = []; marg[id] = []; });
+      for (const g of gy) { const m = Math.max(-24, Math.min(24, g.hs - g.as)) - (g.n ? 0 : 2); marg[g.h].push(m); marg[g.a].push(-m); opps[g.h].push(g.a); opps[g.a].push(g.h); }
+      for (let it = 0; it < 60; it++) { const nx = {}; for (const id of ids) { const n = opps[id].length; nx[id] = marg[id].reduce((s, v) => s + v, 0) / n + opps[id].reduce((s, o) => s + rt[o], 0) / n; } const mean = ids.reduce((s, id) => s + nx[id], 0) / ids.length; ids.forEach(id => rt[id] = nx[id] - mean); }
+      const sos = {}; ids.forEach(id => sos[id] = opps[id].reduce((s, o) => s + rt[o], 0) / opps[id].length);
+      S.rating[y] = { rt, sos };
+      ids.forEach(id => { const r = ts[id + "|" + y]; if (r) { r.rt = rt[id]; r.sos = sos[id]; } });
+    }
+    // All-time per team
+    const at = {};
+    for (const k in ts) { const r = ts[k]; const a = at[r.id] = at[r.id] || { id: r.id, seasons: 0, w: 0, l: 0, tie: 0, pf: 0, pa: 0, cw: 0, cl: 0, pw: 0, pl: 0, confTitles: 0, champs: 0, bowlW: 0, bowlL: 0, poW: 0, poL: 0, po: 0, weeksRanked: 0, weeksTop: 0, finals: 0 };
+      a.seasons++; ["w", "l", "tie", "pf", "pa", "cw", "cl", "pw", "pl", "weeksRanked", "weeksTop"].forEach(f => a[f] += r[f]); if (r.confChamp) a.confTitles++; if (r.champ) a.champs++;
+      if (r.bowl) r.bowl.res === "w" ? a.bowlW++ : a.bowlL++; if (r.playoff) a.po++; }
+    for (const g of G) if (g.t === "po" && g.w) { at[g.w].poW++; at[g.l].poL++; if (g.lastRound) { at[g.w].finals++; at[g.l].finals++; } }
+    Object.values(at).forEach(a => { a.pct = (a.w + a.l) ? a.w / (a.w + a.l) : 0; });
+    S.at = at;
+    // Streaks over every game a team has played, in order.
+    S.seq = id => G.filter(g => g.a === id || g.h === id);
+    S.streaks = id => {
+      const seq = S.seq(id); let cur = null, best = { w: [], l: [] }, run = [];
+      for (const g of seq) { const r = g.w === id ? "w" : g.l === id ? "l" : "t"; if (cur === r) run.push(g); else { cur = r; run = [g]; } if ((r === "w" || r === "l") && run.length > best[r].length) best[r] = run.slice(); }
+      return { current: cur ? { r: cur, n: run.length } : null, longestW: best.w, longestL: best.l };
+    };
+    S.h2h = (a, b) => { const gs = G.filter(g => (g.a === a && g.h === b) || (g.a === b && g.h === a)); const r = { w: 0, l: 0, t: 0, pf: 0, pa: 0, games: gs }; for (const g of gs) { const us = g.a === a ? g.as : g.hs, th = g.a === a ? g.hs : g.as; r.pf += us; r.pa += th; if (us > th) r.w++; else if (us < th) r.l++; else r.t++; } return r; };
+    S.opponents = id => { const m = {}; for (const g of S.seq(id)) { const o = g.a === id ? g.h : g.a; const r = m[o] = m[o] || { id: o, w: 0, l: 0, t: 0, pf: 0, pa: 0, n: 0, last: null }; const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as; r.n++; r.pf += us; r.pa += th; if (us > th) r.w++; else if (us < th) r.l++; else r.t++; r.last = g; } return Object.values(m); };
+    return S;
+  }
+
+  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, commit, removeBatch, stats, titleCase, NEUTRAL };
+});
