@@ -44,7 +44,10 @@ const Badge = (() => {
   const S = 3.2; // one size for every letter; the widest (M, 7x7) keeps 3 units clear of the ring
   const cache = {};
   return t => { const k = t.name + t.c1 + t.c2 + t.c3; if (cache[k]) return cache[k];
-    const ring = pick(t.c1, [t.c3, t.c2], 1.5), ink = pick(t.c1, [t.c2, t.c3], 2.6);
+    // Letter is color A unless it's hard to read on the coin, then color B; the other one is the ring.
+    const A = t.c2, B = t.c3 || (t.c1 === "FFFFFF" ? "1F2937" : "FFFFFF"); let ink, ring;
+    if (con(A, t.c1) >= 2.6) { ink = A; ring = B; } else if (con(B, t.c1) >= 2.6) { ink = B; ring = A; }
+    else { ink = con("FFFFFF", t.c1) >= con("111111", t.c1) ? "FFFFFF" : "111111"; ring = con(A, t.c1) >= con(B, t.c1) ? A : B; }
     const ch = ((t.name || "").match(/[A-Za-z0-9]/) || ["O"])[0].toUpperCase(); const g = glyph(ch); const w = (g[0] || "").length * S, ox = 24 - w / 2, oy = 24 - 7 * S / 2;
     let px = ""; g.forEach((row, y) => [...row].forEach((v, x) => { if (v === "#") px += `<rect x="${(ox + x * S).toFixed(2)}" y="${(oy + y * S).toFixed(2)}" width="${S}" height="${S}"/>`; }));
     return cache[k] = `<svg class="badge" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21.5" fill="#${t.c1}" stroke="#${ring}" stroke-width="5"/><g fill="#${ink}" shape-rendering="crispEdges">${px}</g></svg>`; };

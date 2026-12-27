@@ -26,13 +26,17 @@
       if (!name || !code) continue;
       const jer = hex(r["Home Jersey"]), sle = hex(r["Home Sleeve"]), pan = hex(r["Home Pants"]);
       const unset = !jer || (jer === "FFFFFF" && (sle || "FFFFFF") === "FFFFFF" && (pan || "FFFFFF") === "FFFFFF");
-      let c1 = jer, c2 = sle && sle !== jer ? sle : pan, src = "uniform";
-      // No home uniform yet: use the team's palette (1 = primary, 2 = secondary, or 3 if 2 matches 1), else neutral.
-      const p1 = hex(r["Palette 1"]), p2 = hex(r["Palette 2"]), p3 = hex(r["Palette 3"]);
-      if (unset && p1) { c1 = p1; c2 = p2 && p2 !== p1 ? p2 : (p3 && p3 !== p1 ? p3 : null); src = "palette"; }
-      if (!c2 || c2 === c1) { if (unset && !p1) { c1 = NEUTRAL[0]; c2 = NEUTRAL[1]; src = "neutral"; } else c2 = c1 === "FFFFFF" ? "1F2937" : "FFFFFF"; }
-      // Third color (badge ring): Palette 3 for palette teams; first other home color (helmet, pants, stripe) for uniform teams.
-      const c3 = src === "palette" ? p3 : src === "uniform" ? [hex(r["Home Helmet"]), pan, hex(r["Home Stripe"])].find(c => c && c !== c1 && c !== c2) || null : null;
+      // Primary = home jersey. Color A = sleeve (else pants, else stripe). Color B = stripe (else logo, sock high,
+      // sock low, else white). With no uniform: Palette 1 / 2 / 3. With neither: neutral.
+      const H = f => hex(r["Home " + f]); const p1 = hex(r["Palette 1"]), p2 = hex(r["Palette 2"]), p3 = hex(r["Palette 3"]);
+      let c1, c2, c3, src;
+      if (!unset) {
+        src = "uniform"; c1 = jer;
+        c2 = ["Sleeve", "Pants", "Stripe"].map(H).find(c => c && c !== c1) || null;
+        c3 = ["Stripe", "Logo", "Sock High", "Sock Low"].map(H).find(c => c && c !== c1 && c !== c2) || "FFFFFF";
+      } else if (p1) { src = "palette"; c1 = p1; c2 = p2 || null; c3 = p3 || null; }
+      else { src = "neutral"; c1 = NEUTRAL[0]; c2 = NEUTRAL[1]; c3 = null; }
+      if (!c2 || c2 === c1) c2 = c1 === "FFFFFF" ? "1F2937" : "FFFFFF";
       out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, c3, colorsSet: src !== "neutral", colorSrc: src });
     }
     return out;
