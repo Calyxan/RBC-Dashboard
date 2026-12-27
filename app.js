@@ -29,8 +29,11 @@ async function loadTeams() {
   const sheet = rows ? Core.teamsFromRows(rows) : (App.db.sheet || []);
   const { teams, report } = Core.syncTeams(App.db, sheet);
   App.teams = teams; App.teamReport = report; App.S = null;
+  applyBadges();
   await save();
 }
+// Badge colors you picked on a team page override the ones from uniforms.xlsx.
+function applyBadges() { const B = App.db.badges || {}; for (const id in App.teams) { const t = App.teams[id]; if (!t.auto) t.auto = { c1: t.c1 }; const o = B[id] || {}; t.c1 = o.c1 || t.auto.c1; t.ink = o.ink || null; t.ring = o.ring || null; } }
 
 // ---------- Small render helpers ----------
 const T = id => stats().T(id);
@@ -43,11 +46,12 @@ const Badge = (() => {
   const glyph = ch => glyphs[ch] || (glyphs[ch] = (() => { const src = ((self.RBFONT || {})[ch] || (self.RBFONT || {}).O || [[]])[0]; let a = src.findIndex(x => x.includes("#")), b = src.length - 1; if (a < 0) return []; while (b > a && !src[b].includes("#")) b--; b = Math.max(b, a + 6); const rows = src.slice(a, b + 1); let l = 99, r = 0; rows.forEach(x => { const i = x.indexOf("#"), j = x.lastIndexOf("#"); if (i >= 0) { l = Math.min(l, i); r = Math.max(r, j); } }); return rows.map(x => x.slice(l, r + 1)); })());
   const S = 3.2; // one size for every letter; the widest (M, 7x7) keeps 3 units clear of the ring
   const cache = {};
-  return t => { const k = t.name + t.c1 + t.c2 + t.c3; if (cache[k]) return cache[k];
+  return t => { const k = [t.name, t.c1, t.c2, t.c3, t.ink, t.ring].join("|"); if (cache[k]) return cache[k];
     // Letter is color A unless it's hard to read on the coin, then color B; the other one is the ring.
     const A = t.c2, B = t.c3 || (t.c1 === "FFFFFF" ? "1F2937" : "FFFFFF"); let ink, ring;
     if (con(A, t.c1) >= 2.6) { ink = A; ring = B; } else if (con(B, t.c1) >= 2.6) { ink = B; ring = A; }
     else { ink = con("FFFFFF", t.c1) >= con("111111", t.c1) ? "FFFFFF" : "111111"; ring = con(A, t.c1) >= con(B, t.c1) ? A : B; }
+    if (t.ink) ink = t.ink; if (t.ring) ring = t.ring;
     const ch = ((t.name || "").match(/[A-Za-z0-9]/) || ["O"])[0].toUpperCase(); const g = glyph(ch); const w = (g[0] || "").length * S, ox = 24 - w / 2, oy = 24 - 7 * S / 2;
     let px = ""; g.forEach((row, y) => [...row].forEach((v, x) => { if (v === "#") px += `<rect x="${(ox + x * S).toFixed(2)}" y="${(oy + y * S).toFixed(2)}" width="${S}" height="${S}"/>`; }));
     return cache[k] = `<svg class="badge" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21.5" fill="#${t.c1}" stroke="#${ring}" stroke-width="5"/><g fill="#${ink}" shape-rendering="crispEdges">${px}</g></svg>`; };
@@ -253,8 +257,9 @@ Pages.team = (q, id) => {
   <div class="hero" style="background:linear-gradient(90deg,#${t.c1} 0 70%,#${t.c2} 70% 100%);border-color:#${t.c2}">
     <div class="swatch">${Badge(t)}</div>
     <div style="text-shadow:2px 2px 0 rgba(0,0,0,.55)"><div class="big">${esc(t.name)}</div><div>${(() => { const ys = Object.entries(coachMap()).filter(([, c]) => c.id === id).map(([y]) => y); return ys.length ? `<span class="tag gold" style="margin:0 6px 0 0">Coached ${ys.join(", ")}</span>` : ""; })()}${esc(t.code)} · ${esc(t.conf)} · ${t.level}${t.active === false ? " · no longer in uniforms.xlsx" : ""}</div></div>
-    <div style="margin-left:auto;display:flex;gap:8px"><button class="btn small ${isFav(id) ? "gold" : ""}" id="favB" aria-pressed="${isFav(id)}">${isFav(id) ? "★ Favorite" : "☆ Favorite"}</button><a class="btn small" href="#/h2h?a=${id}">Compare</a></div>
+    <div style="margin-left:auto;display:flex;gap:8px"><button class="btn small ${isFav(id) ? "gold" : ""}" id="favB" aria-pressed="${isFav(id)}">${isFav(id) ? "★ Favorite" : "☆ Favorite"}</button><button class="btn small" id="badgeB">Badge</button><a class="btn small" href="#/h2h?a=${id}">Compare</a></div>
   </div>
+  ${App.badgeOpen === id ? badgeEditor(t) : ""}
   ${a ? `<div class="tiles">
     <div class="tile"><b>${rec(a.w, a.l, a.tie)}</b><span>all-time (${pct(a.pct)})</span></div>
     <div class="tile"><b>${a.champs}</b><span>national titles</span></div>
@@ -283,7 +288,19 @@ Pages.team = (q, id) => {
     ${(() => { const b = seasons.slice().sort((p, q2) => q2.pct - p.pct || q2.w - p.w)[0]; return b ? `<tr><td>Best season</td><td>${b.y}: ${rec(b.w, b.l)}${b.finalRank ? " · #" + b.finalRank : ""}</td></tr>` : ""; })()}
   </tbody></table></div>` : ""}`;
 };
-Pages.team.after = (q, id) => { const fb = $("#favB"); if (fb) fb.addEventListener("click", () => toggleFav(id)); bindParams("#/team/" + id); bindSeg("#/team/" + id); sortable("op"); };
+Pages.team.after = (q, id) => { const fb = $("#favB"); if (fb) fb.addEventListener("click", () => toggleFav(id));
+  $("#badgeB").addEventListener("click", () => { App.badgeOpen = App.badgeOpen === id ? null : id; render(true); });
+  document.querySelectorAll("[data-bpart]").forEach(el => el.addEventListener("click", async () => { const B = App.db.badges = App.db.badges || {}; const o = B[id] = B[id] || {}; const part = el.dataset.bpart, v = el.dataset.v || null; if (v) o[part] = v; else delete o[part]; if (!Object.keys(o).length) delete B[id]; applyBadges(); App.S = null; await save(); render(true); })); bindParams("#/team/" + id); bindSeg("#/team/" + id); sortable("op"); };
+function badgeEditor(t) {
+  const o = (App.db.badges || {})[t.id] || {};
+  const choices = [...new Set([...(t.pal || []), ...(t.uni || []), "FFFFFF", "111111"])];
+  const row = (part, label, cur) => `<div class="bed-row"><span class="small">${label}</span><div class="sw">
+    <button class="swc auto ${cur ? "" : "on"}" data-bpart="${part}" title="Automatic">Auto</button>
+    ${choices.map(c => `<button class="swc ${cur === c ? "on" : ""}" data-bpart="${part}" data-v="${c}" style="background:#${c}" title="#${c}" aria-label="#${c}"></button>`).join("")}</div></div>`;
+  return `<div class="box"><h2>Badge colors</h2><div class="row" style="align-items:flex-start;gap:14px"><div style="width:84px;flex:none">${Badge(t).replace('class="badge"', 'style="width:84px;height:84px"')}</div>
+    <div style="flex:1;min-width:0">${row("c1", "Coin", o.c1)}${row("ink", "Letter", o.ink)}${row("ring", "Ring", o.ring)}</div></div>
+    <p class="tiny muted">Colors come from this team's palette${(t.uni || []).length ? " and home uniform" : ""}, plus white and black. "Auto" uses the rules from uniforms.xlsx. The coin color also colors the banner above. Saved on this phone, and included in backups.</p></div>`;
+}
 function gameLine(g, id) { const o = g.a === id ? g.h : g.a; const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as; return `${us}-${th} ${g.h === id || g.n ? "vs" : "@"} ${team(o)} <span class="muted small">${g.y} ${esc(g.label)}</span>`; }
 function streakSpan(gs) { if (!gs.length) return ""; const a = gs[0], b = gs[gs.length - 1]; return `<span class="muted small">(${a.y} ${esc(a.label)} – ${b.y} ${esc(b.label)})</span>`; }
 function pollChart(S, id, y) {
@@ -581,7 +598,7 @@ Pages.data.after = () => {
   }));
   $("#expB").addEventListener("click", () => { const blob = new Blob([JSON.stringify(App.db)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "rbc-league-backup-" + new Date().toISOString().slice(0, 10) + ".json"; document.body.appendChild(a); a.click(); a.remove(); });
   $("#impB").addEventListener("change", async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.games || !d.reg) throw new Error("not a backup file"); if (!confirm(`Replace everything here with this backup (${d.games.length} games)?`)) return; App.db = d; await loadTeams(); toast("Backup restored"); render(); } catch (err) { alert("Couldn't restore: " + err.message); } });
-  $("#wipe").addEventListener("click", async () => { if (!confirm("Delete every game and poll?")) return; const reg = App.db.reg, nextId = App.db.nextId, sheet = App.db.sheet, favs = App.db.favs; App.db = Core.emptyDB(); Object.assign(App.db, { reg, nextId, sheet, favs }); await save(); render(); });
+  $("#wipe").addEventListener("click", async () => { if (!confirm("Delete every game and poll?")) return; const reg = App.db.reg, nextId = App.db.nextId, sheet = App.db.sheet, favs = App.db.favs, badges = App.db.badges; App.db = Core.emptyDB(); Object.assign(App.db, { reg, nextId, sheet, favs, badges }); await save(); render(); });
 };
 
 // ---------- Router ----------

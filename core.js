@@ -37,7 +37,10 @@
       } else if (p1) { src = "palette"; c1 = p1; c2 = p2 || null; c3 = p3 || null; }
       else { src = "neutral"; c1 = NEUTRAL[0]; c2 = NEUTRAL[1]; c3 = null; }
       if (!c2 || c2 === c1) c2 = c1 === "FFFFFF" ? "1F2937" : "FFFFFF";
-      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, c3, colorsSet: src !== "neutral", colorSrc: src });
+      const uniq = a => [...new Set(a.filter(Boolean))];
+      const pal = uniq([1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => hex(r["Palette " + i])));
+      const uni = unset ? [] : uniq(["Jersey", "Sleeve", "Pants", "Stripe", "Logo", "Helmet", "Mask", "Sock High", "Sock Low"].map(H));
+      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, c3, pal, uni, colorsSet: src !== "neutral", colorSrc: src });
     }
     return out;
   }
