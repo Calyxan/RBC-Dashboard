@@ -68,7 +68,26 @@
         if (sq.length >= 6) { const pre = Object.keys(bySq).filter(n => n.startsWith(sq)); if (pre.length === 1) return bySq[pre[0]]; }
         const near = Object.keys(bySq).filter(n => lev(n, sq) <= 1); return near.length === 1 ? bySq[near[0]] : null;
       },
-      any(s) { return this.code(s) || this.name(s); }
+      any(s) { return this.code(s) || this.name(s); },
+      // Best guesses for screen text that matches no code: prefix, initials, letters-in-order, one-letter-off.
+      guess(s, exclude) {
+        const k = norm(s).replace(/[^A-Z0-9]/g, ""); if (k.length < 2) return [];
+        const sub = (a, b) => { let i = 0; for (const ch of b) if (ch === a[i]) i++; return i === a.length; };
+        const out = [];
+        for (const t of list) {
+          if (!t.active || (exclude && exclude.has(t.id))) continue;
+          const c = norm(t.code).replace(/[^A-Z0-9]/g, ""), n = squash(t.name), ini = norm(t.name).split(/[\s.]+/).filter(Boolean).map(w => w[0]).join("");
+          let sc = 0;
+          if (c.startsWith(k) || (k.startsWith(c) && c.length >= 2)) sc = Math.max(sc, 5);
+          if (ini === k) sc = Math.max(sc, 5);
+          if (n.startsWith(k)) sc = Math.max(sc, 4);
+          if (c[0] === k[0] && sub(k, c)) sc = Math.max(sc, 3);
+          if (n[0] === k[0] && sub(k, n)) sc = Math.max(sc, 3);
+          if (c.length === k.length && lev(c, k) <= 1) sc = Math.max(sc, 2);
+          if (sc) out.push({ id: t.id, sc });
+        }
+        return out.sort((a, b) => b.sc - a.sc);
+      }
     };
   }
 
@@ -160,11 +179,19 @@
         delete g.r1; delete g.slotTop;
       }
     }
+    // Unknown codes: use a guess when exactly one team fits best and isn't already playing this week.
+    const placed = new Set(); games.forEach(g => { if (g.a) placed.add(g.a); if (g.h) placed.add(g.h); });
+    for (const g of games) for (const side of ["a", "h"]) {
+      const txt = side === "a" ? g.at : g.ht; if (g.bad || g[side] || !txt) continue;
+      const gs = R.guess(txt, placed); g["opts_" + side] = gs.slice(0, 6).map(x => x.id);
+      if (gs.length && (gs.length === 1 || gs[0].sc > gs[1].sc)) { g[side] = gs[0].id; g.guessed = (g.guessed || []).concat(side); placed.add(gs[0].id); }
+    }
     // Issues per game
     games.forEach((g, i) => {
       g.i = i;
       if (g.bad) err(`Couldn't read a game line: "${g.raw}"`);
       else if (!g.a || !g.h) err(`Unknown team in "${g.raw}"`);
+      else if (g.guessed) warn(`Guessed ${g.guessed.map(sd => (sd === "a" ? g.at : g.ht) + " = " + (teams[g[sd]] || {}).name).join(", ")} in "${g.raw}"`);
       else if (g.unsure) warn(`Low confidence reading "${g.raw}" — check it.`);
       if (g.a && g.h && g.a === g.h) err(`Same team on both sides: "${g.raw}"`);
     });
@@ -172,6 +199,93 @@
     const batch = { year, k, ph: uk.ph, wk: uk.wk, games, ranks, rankTab, brackets, issues, files: parsed.length };
     if (year && ranks && ranks.major) batch.checks = checkRecords(db, batch);
     return batch;
+  }
+  // Many weeks at once. Week pages say which week they are; ranking pages don't, so each one goes to the
+  // week whose records (through that week) match its W-L column best. Weeks are built in order on a scratch copy.
+  function buildMany(db, teams, parsed, opts) {
+    opts = opts || {};
+    const order = parsed.map((p, i) => ({ p, i }));
+    const weekOf = p => ["schedule", "titled", "bracket"].includes(p.kind) ? key(p.phase, p.week) : null;
+    const ks = [...new Set(parsed.map(weekOf).filter(k => k != null))].sort((a, b) => a - b);
+    const rk = order.filter(o => o.p.kind === "rankings"); const other = order.filter(o => o.p.kind === "unknown");
+    const years = [...new Set(rk.map(o => o.p.year).filter(Boolean))];
+    const issues = [];
+    if (years.length > 1) issues.push({ level: "error", msg: "These ranking pages are from more than one season (" + years.join(", ") + "). Import one season at a time." });
+    const year = opts.year || (years.length ? Math.max(...years) : null);
+    const scratch = JSON.parse(JSON.stringify(db));
+    const batches = []; const assigned = new Map();
+    const recThrough = (k) => { const m = {}; for (const g of scratch.games) if (g.y === year && key(g.ph, g.wk) <= k && g.as !== g.hs) { const w = g.as > g.hs ? g.a : g.h, l = w === g.a ? g.h : g.a; (m[w] = m[w] || [0, 0])[0]++; (m[l] = m[l] || [0, 0])[1]++; } return m; };
+    const R = resolver(db, teams);
+    const score = (p, rec) => p.ranks.reduce((s, r) => { const id = R.name(r.name); const c = (id && rec[id]) || [0, 0]; return s + (c[0] === r.w && c[1] === r.l ? 1 : 0); }, 0);
+    // Rankings not matched to any week in this upload (e.g. only rankings sent) are kept for the last week.
+    for (const k of ks) {
+      const screens = order.filter(o => weekOf(o.p) === k);
+      const b = buildBatch(scratch, teams, screens.map(o => o.p), { year });
+      if (!b.year) b.year = year;
+      batches.push({ b, screens });
+      if (b.year) commit(scratch, teams, b);
+      const rec = recThrough(k);
+      for (const o of rk) { if (o.p.forceK != null && ks.includes(o.p.forceK)) { if (o.p.forceK === k) assigned.set(o, { k, sc: score(o.p, rec), dist: 0 }); continue; } const sc = score(o.p, rec); const cur = assigned.get(o); const dist = Math.min(...screens.map(s => Math.abs(s.i - o.i)));
+        if (!cur || sc > cur.sc || (sc === cur.sc && dist < cur.dist)) assigned.set(o, { k, sc, dist }); }
+    }
+    // Rebuild each week with its ranking pages (on a fresh scratch copy, in order, so postseason seeding sees earlier polls).
+    const scratch2 = JSON.parse(JSON.stringify(db)); const out = [];
+    for (const { screens } of batches) {
+      const k = weekOf(screens[0].p); const mine = rk.filter(o => assigned.get(o) && assigned.get(o).k === k);
+      const b = buildBatch(scratch2, teams, [...screens, ...mine].map(o => o.p), { year });
+      if (!b.year) b.year = year;
+      b.rankFit = mine.map(o => ({ file: o.p.file, sc: assigned.get(o).sc, n: o.p.ranks.length }));
+      if (b.year) commit(scratch2, teams, b);
+      out.push(b);
+    }
+    if (!ks.length && rk.length) issues.push({ level: "error", msg: "Only ranking pages here. Add the Schedule (or Postseason) pages for the same week." });
+    other.forEach(o => issues.push({ level: "warn", msg: (o.p.file ? o.p.file + ": " : "") + (o.p.error || "Not a schedule, postseason or ranking screen") + " (skipped)" }));
+    return { year, batches: out, issues, files: parsed.length };
+  }
+  // A pile from many sessions, maybe several seasons. Screens are put in capture order (file times when
+  // they're usable, else file names), split into sessions at gaps of 3+ minutes (or at week changes),
+  // and each session gets a season from its ranking pages; sessions without one borrow from neighbours,
+  // counting a new season when the week number drops (postseason -> week 1).
+  function buildAll(db, teams, parsed) {
+    const items = parsed.map((p, i) => ({ p, i, t: p.time || 0 }));
+    const times = items.map(x => x.t).filter(Boolean); const span = times.length ? Math.max(...times) - Math.min(...times) : 0;
+    const useTime = times.length === items.length && new Set(times).size > items.length / 2 && span > 5 * 60e3;
+    if (useTime) items.sort((a, b) => a.t - b.t || a.i - b.i);
+    const weekOf = p => ["schedule", "titled", "bracket"].includes(p.kind) ? key(p.phase, p.week) : null;
+    const sessions = []; let cur = null, last = null;
+    for (const it of items) {
+      const k = weekOf(it.p);
+      const brk = !cur || (useTime ? it.t - last.t > 3 * 60e3 : (k != null && cur.k != null && k !== cur.k));
+      if (brk) { cur = { items: [], k: null, ks: new Set(), year: null }; sessions.push(cur); }
+      cur.items.push(it); if (k != null) { cur.ks.add(k); if (cur.k == null) cur.k = k; }
+      if (it.p.kind === "rankings" && it.p.year) cur.year = cur.year || it.p.year;
+      last = it;
+    }
+    // Without times, a run of ranking pages belongs with the week next to it: join it to the session before it (or after, if first).
+    if (!useTime) for (let i = sessions.length - 1; i >= 0; i--) { const s = sessions[i]; if (s.k == null && sessions.length > 1) { const t = sessions[i - 1] || sessions[i + 1]; t.items.push(...s.items); if (!t.year) t.year = s.year; sessions.splice(i, 1); } }
+    // Fill in seasons.
+    // Week numbers only mark a new season when the order is trustworthy (screenshot times).
+    const ry = [...new Set(sessions.map(s => s.year).filter(Boolean))];
+    if (!useTime && ry.length === 1) sessions.forEach(s => { s.year = ry[0]; });
+    let y = null, lk = null;
+    for (const s of sessions) { if (s.year) y = s.year; else if (useTime && y != null && s.k != null && lk != null && s.k < lk) y = y + 1; s.yr = s.year || y; if (s.k != null) lk = Math.max(...s.ks); }
+    y = null; let nk = null;
+    for (let i = sessions.length - 1; i >= 0; i--) { const s = sessions[i]; if (s.yr) { y = s.yr; nk = s.k; continue; } if (y != null) { s.yr = (useTime && nk != null && s.k != null && Math.max(...s.ks) > nk) ? y - 1 : y; } if (s.k != null) nk = s.k; }
+    // A session with one week sends its ranking pages to that week.
+    if (useTime) for (const s of sessions) if (s.ks.size === 1) s.items.forEach(it => { if (it.p.kind === "rankings") it.p.forceK = s.k; });
+    const byYear = {}; for (const s of sessions) (byYear[s.yr || 0] = byYear[s.yr || 0] || []).push(...s.items);
+    const out = { batches: [], issues: [], files: parsed.length, useTime, sessions: sessions.length, years: [] };
+    for (const yk of Object.keys(byYear).map(Number).sort((a, b) => (a || 1e9) - (b || 1e9))) {
+      const list = byYear[yk].map(it => it.p);
+      const M = buildMany(db, teams, list, { year: yk || null });
+      M.batches.forEach(b => { b.year = yk || b.year || null; out.batches.push(b); });
+      out.issues.push(...M.issues.filter(i => !/more than one season/.test(i.msg)));
+      out.years.push(yk || null);
+    }
+    out.block = !useTime && ry.length > 1;
+    if (out.block) out.issues.unshift({ level: "error", msg: "These screenshots span seasons " + ry.join(" and ") + ", but your phone didn't pass along when each was taken, so the app can't split them safely. Import one season at a time." });
+    if (out.years.includes(null)) out.issues.push({ level: "error", msg: "Couldn't tell the season for some weeks (no ranking pages near them). Type the year for those below." });
+    return out;
   }
   function titleCase(s) { return String(s || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Sec|Acc|Aac|Mac|Fbs|Fcs|Asun|Ccg)\b/g, m => m.toUpperCase()); }
   function mergeBrackets(a, b) { const out = JSON.parse(JSON.stringify(a || {})); for (const l in b) { const o = out[l] = out[l] || { r1: [], teams: [], labels: {} }; o.teams = [...new Set([...o.teams, ...b[l].teams])]; o.r1 = [...new Set([...o.r1, ...b[l].r1])]; Object.assign(o.labels, b[l].labels); } return out; }
@@ -193,7 +307,7 @@
 
   // Save a reviewed batch. Replaces games already saved for that week (R/S) or the same matchup (postseason).
   function commit(db, teams, batch) {
-    const id = "b" + Date.now(); const y = batch.year; const k = batch.k;
+    const id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); const y = batch.year; const k = batch.k;
     const good = batch.games.filter(g => !g.bad && g.a && g.h && g.a !== g.h && Number.isFinite(g.as) && Number.isFinite(g.hs));
     let replaced = 0, added = 0, dupes = 0;
     for (const g of good) {
@@ -324,5 +438,5 @@
     return S;
   }
 
-  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, commit, removeBatch, stats, titleCase, NEUTRAL };
+  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, commit, removeBatch, stats, titleCase, NEUTRAL };
 });

@@ -192,7 +192,7 @@ Pages.team = (q, id) => {
     ${seasons.map(r => `<tr class="link ${r.y === y ? "hl" : ""}" onclick="location.hash='#/team/${id}?y=${r.y}'"><td>${r.y}</td><td class="n">${rec(r.w, r.l, r.tie)}</td><td class="n">${rec(r.cw, r.cl)}</td><td class="n hide-sm">${r.pf}-${r.pa}</td><td class="n rk">${r.finalRank ? "#" + r.finalRank : ""}</td><td class="n">${f1(r.rt)}</td><td class="n hide-sm">${f1(r.sos)}</td><td class="small">${[r.confChamp ? "Conf champs" : "", postShort(r) === "Conf champs" ? "" : postShort(r)].filter(Boolean).join(" · ")}</td></tr>`).join("")}
   </tbody></table></div></div>` : ""}
   ${cur ? `<div class="box"><h2>${y} season</h2>${pollChart(S, id, y)}
-    <div class="scroll"><table><thead><tr><th>Week</th><th></th><th>Opponent</th><th class="n">Result</th><th class="hide-sm"></th></tr></thead><tbody>
+    <div class="scroll"><table><thead><tr><th>Season</th><th>Week</th><th></th><th>Opponent</th><th class="n">Result</th><th class="hide-sm"></th></tr></thead><tbody>
     ${cur.games.map(g => { const o = g.a === id ? g.h : g.a; const r = res(g); const or = g.a === id ? g.hr : g.ar; const mr = g.a === id ? g.ar : g.hr;
       return `<tr class="link" onclick="location.hash='#/h2h?a=${id}&b=${o}'"><td class="small">${esc(g.label)}</td><td class="small muted">${g.n ? "vs" : g.h === id ? "vs" : "@"}</td><td>${team(o, { rank: or })}</td><td class="n ${r.r === "W" ? "w" : r.r === "L" ? "l" : ""}">${r.r} ${r.us}-${r.th}</td><td class="small muted hide-sm">${mr ? "you #" + mr : ""}${g.n ? " · neutral" : ""}${isUpset(g) ? ' <span class="tag gold">Upset</span>' : ""}</td></tr>`; }).join("")}
     </tbody></table></div></div>` : ""}
@@ -308,13 +308,14 @@ Pages.records = (q) => {
 };
 Pages.records.after = () => bindSeg("#/records");
 
-// ---------- Import ----------
+// ---------- Import (one week or a whole pile of weeks at once) ----------
 Pages.import = () => {
   const P = App.pending;
-  if (P && P.batch) return reviewPage(P.batch);
-  return `<div class="box"><h2>Import a week</h2>
-    <p>Select all the screenshots for <b>one week</b> at once:</p>
-    <ul class="small"><li><b>Regular season:</b> every Schedule page for that week (the app ignores a repeated last page).</li><li><b>Conference championships / postseason:</b> every Postseason page, including the brackets.</li><li><b>Plus the 3 Ranking pages</b> (Major), which give the year and double-check the records.</li></ul>
+  if (P && P.many) return reviewPage(P);
+  return `<div class="box"><h2>Import screenshots</h2>
+    <p>Select the screenshots for <b>one week or many weeks at once</b>. Each week needs:</p>
+    <ul class="small"><li>Every <b>Schedule</b> page (a repeated last page is ignored), or every <b>Postseason / Season End</b> page including the brackets.</li><li>The <b>3 Ranking pages</b>. They give the year and check the records. The app works out which week each ranking page belongs to.</li></ul>
+    <p class="small muted">Several seasons at once is fine: the app splits them by screenshot time and the year on the ranking pages. Weeks you've already saved are replaced, so re-sending a week is safe.</p>
     <label class="drop" id="drop"><input type="file" id="files" accept="image/*" multiple hidden><div style="font:14px var(--px)">Choose screenshots</div><div class="small muted">Nothing leaves your phone. The app reads the screenshots itself.</div></label>
     <div id="prog"></div></div>
     ${teamsStatus()}`;
@@ -324,67 +325,113 @@ Pages.import.after = () => {
   inp.addEventListener("change", () => runImport([...inp.files]));
 };
 async function fileToImageData(file) {
-  let bmp; try { bmp = await createImageBitmap(file, { colorSpaceConversion: "none" }); } catch (e) { bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }); }
+  let bmp, url; try { bmp = await createImageBitmap(file, { colorSpaceConversion: "none" }); } catch (e) { url = URL.createObjectURL(file); bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; }); }
   const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height; const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(bmp, 0, 0);
-  return x.getImageData(0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height); if (bmp.close) bmp.close(); if (url) URL.revokeObjectURL(url); c.width = c.height = 0;
+  return d;
 }
 async function runImport(files) {
   if (!files.length) return;
+  files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.lastModified - b.lastModified);
   const prog = $("#prog"); prog.innerHTML = `<div class="bar"><i></i></div><div class="small muted" id="pt"></div>`;
-  const parsed = [];
+  const parsed = []; const t0 = Date.now();
   for (let i = 0; i < files.length; i++) {
-    $("#pt").textContent = `Reading ${i + 1} of ${files.length}…`; prog.querySelector("i").style.width = (100 * i / files.length) + "%";
-    await new Promise(r => setTimeout(r, 15));
-    try { const img = await fileToImageData(files[i]); const r = RBScreen.parse(img, self.RBFONT); r.file = files[i].name; delete r.panel; parsed.push(r); }
+    const left = i ? Math.round((Date.now() - t0) / i * (files.length - i) / 1000) : null;
+    $("#pt").textContent = `Reading ${i + 1} of ${files.length}…${left != null && files.length > 12 ? " about " + (left > 90 ? Math.round(left / 60) + " min" : left + " s") + " left" : ""}`; prog.querySelector("i").style.width = (100 * i / files.length) + "%";
+    await new Promise(r => setTimeout(r, 10));
+    try { const img = await fileToImageData(files[i]); const r = RBScreen.parse(img, self.RBFONT); r.file = files[i].name; r.time = files[i].lastModified || 0; delete r.panel; parsed.push(r); }
     catch (e) { parsed.push({ kind: "unknown", file: files[i].name, error: "Couldn't open image (" + e.message + ")" }); }
   }
-  const last = App.db.batches[App.db.batches.length - 1];
-  const batch = Core.buildBatch(App.db, App.teams, parsed, {});
-  if (!batch.year && last) batch.year = last.y;
-  App.pending = { batch, parsed };
+  $("#pt").textContent = "Sorting into weeks…"; await new Promise(r => setTimeout(r, 10));
+  const many = Core.buildAll(App.db, App.teams, parsed);
+  const last = App.db.batches[App.db.batches.length - 1]; if (last) many.batches.forEach(b => { if (!b.year) b.year = last.y; });
+  many.batches.forEach(b => b.grp = String(b.year || "?"));
+  App.pending = { many, sel: 0 };
   render();
 }
-function issuesOf(b) {
-  const out = b.issues.filter(i => !/Unknown team|Couldn't read a game|Low confidence|Same team/.test(i.msg));
-  b.games.forEach(g => { if (g.bad || !g.a || !g.h) out.push({ level: "error", msg: `Game needs fixing: "${g.raw}"`, gi: g.i }); else if (g.a === g.h) out.push({ level: "error", msg: `Same team twice: "${g.raw}"`, gi: g.i }); else if (g.unsure) out.push({ level: "warn", msg: `Check this one: "${g.raw}"`, gi: g.i }); });
-  if (b.ranks) for (const tab in b.ranks) b.ranks[tab].forEach(r => { if (!r.t) out.push({ level: "error", msg: `Unknown ranked team "${r.name}" (#${r.r})` }); });
+const wkName = b => { const u = Core.unkey(b.k || 0); return Core.weekLabel(u.ph, u.wk); };
+function problems(b) {
+  const out = [];
+  b.games.forEach(g => {
+    if (g.bad || !g.a || !g.h || (g.a && g.a === g.h)) out.push({ level: "error", g, msg: g.bad ? "Couldn't read this line" : g.a && g.a === g.h ? "Same team twice" : "Unknown team code" });
+    else if (g.guessed) out.push({ level: "warn", g, msg: "Best guess for " + g.guessed.map(s => `"${s === "a" ? g.at : g.ht}"`).join(" and ") + ". Check it" });
+    else if (g.unsure) out.push({ level: "warn", g, msg: "Hard to read. Check it" });
+  });
+  if (b.ranks) for (const tab in b.ranks) b.ranks[tab].forEach((r, i) => { if (!r.t) out.push({ level: "error", rank: { tab, i, r }, msg: `Unknown ranked team "${r.name}" (#${r.r})` }); });
   return out;
 }
-function reviewPage(b) {
-  const iss = issuesOf(b); const errs = iss.filter(i => i.level === "error").length;
-  const u = Core.unkey(b.k || 0); const flagged = new Set(iss.filter(i => i.gi != null).map(i => i.gi));
-  const already = b.year ? App.db.games.filter(g => g.y === b.year && Core.key(g.ph, g.wk) === b.k).length : 0;
-  const codes = Object.values(App.teams).filter(t => t.active).sort((a, c) => a.code.localeCompare(c.code));
-  const gameRow = g => `<tr class="${flagged.has(g.i) ? "hl" : ""}"><td><input class="cd ${g.a ? "" : "bad"}" list="codes" data-g="${g.i}" data-f="a" value="${esc(g.a ? T(g.a).code : (g.at || ""))}"></td><td><input class="sc" type="number" inputmode="numeric" data-g="${g.i}" data-f="as" value="${g.as ?? ""}"></td><td><input class="sc" type="number" inputmode="numeric" data-g="${g.i}" data-f="hs" value="${g.hs ?? ""}"></td><td><input class="cd ${g.h ? "" : "bad"}" list="codes" data-g="${g.i}" data-f="h" value="${esc(g.h ? T(g.h).code : (g.ht || ""))}"></td><td class="small muted">${g.neutral ? "N" : "@ home"} · ${esc(g.title || g.type)}</td><td class="small muted hide-sm">${esc(g.raw)}</td></tr>`;
-  const order = b.games.slice().sort((x, y) => (flagged.has(y.i) ? 1 : 0) - (flagged.has(x.i) ? 1 : 0));
+function teamSelect(attrs, cur, first) {
+  const all = Object.values(App.teams).filter(t => t.active).sort((a, b) => a.name.localeCompare(b.name));
+  const top = (first || []).filter(id => App.teams[id]);
+  return `<select class="pick ${cur ? "" : "bad"}" ${attrs}><option value="">Pick team…</option>${top.length ? `<optgroup label="Best guesses">${top.map(id => `<option value="${id}" ${id === cur ? "selected" : ""}>${esc(App.teams[id].name)} (${esc(App.teams[id].code)})</option>`).join("")}</optgroup><optgroup label="All teams">` : ""}${all.map(t => `<option value="${t.id}" ${t.id === cur && !top.includes(t.id) ? "selected" : ""}>${esc(t.name)} (${esc(t.code)})</option>`).join("")}${top.length ? "</optgroup>" : ""}</select>`;
+}
+function sideCell(bi, g, side, editable) {
+  const id = g[side], txt = side === "a" ? g.at : g.ht;
+  if (editable) return teamSelect(`data-b="${bi}" data-g="${g.i}" data-f="${side}"`, id, g["opts_" + side]) + (txt ? `<div class="tiny muted">screen: ${esc(txt)}</div>` : "");
+  return `<button class="pickbtn" data-b="${bi}" data-g="${g.i}" data-f="${side}" data-open="1">${id ? esc(T(id).code) : "?"}</button>`;
+}
+function gameRow(bi, g, editable) {
+  return `<tr><td>${sideCell(bi, g, "a", editable)}</td><td><input class="sc" type="number" inputmode="numeric" data-b="${bi}" data-g="${g.i}" data-f="as" value="${g.as ?? ""}"></td><td><input class="sc" type="number" inputmode="numeric" data-b="${bi}" data-g="${g.i}" data-f="hs" value="${g.hs ?? ""}"></td><td>${sideCell(bi, g, "h", editable)}</td><td class="tiny muted">${g.neutral ? "neutral" : "at home team"}${g.title ? " · " + esc(g.title) : ""}<div>read: ${esc(g.raw)}</div></td></tr>`;
+}
+function missingWeeks(year, extraKs) {
+  const ks = new Set(App.db.games.filter(g => g.y === year && g.ph === "R").map(g => g.wk)); (extraKs || []).forEach(k => { if (k < 100) ks.add(k); });
+  const max = Math.max(0, ...ks); const miss = []; for (let w = 1; w <= max; w++) if (!ks.has(w)) miss.push(w); return miss;
+}
+function reviewPage(P) {
+  const M = P.many; const B = M.batches; const sel = Math.min(P.sel || 0, Math.max(0, B.length - 1)); const b = B[sel];
+  const allP = B.map((bb, bi) => problems(bb).map(p => ({ ...p, bi })));
+  const flat = allP.flat(); const errs = flat.filter(p => p.level === "error").length;
+  const grps = [...new Set(B.map(x => x.grp))];
+  const miss = grps.map(gp => { const bs = B.filter(x => x.grp === gp); const y = bs[0].year; return y ? { y, w: missingWeeks(y, bs.map(x => x.k)) } : null; }).filter(x => x && x.w.length);
+  const other = [...M.issues, ...B.flatMap((bb) => bb.issues.filter(i => !/Unknown team|Couldn't read a game|Low confidence|Same team|Guessed/.test(i.msg)).map(i => ({ ...i, msg: wkName(bb) + ": " + i.msg })))];
+  const sc = (bi, g, f) => `<input class="sc" type="number" inputmode="numeric" data-b="${bi}" data-g="${g.i}" data-f="${f}" value="${g[f] ?? ""}">`;
+  const fixRow = p => p.g
+    ? `<div class="fix ${p.level}"><div class="small"><b>${esc(wkName(B[p.bi]))}</b> · ${esc(p.msg)}</div><div class="tiny muted">read: ${esc(p.g.raw)}${p.g.title ? " · " + esc(p.g.title) : ""}</div>
+        <div class="fl"><span class="tiny muted">Away</span>${teamSelect(`data-b="${p.bi}" data-g="${p.g.i}" data-f="a"`, p.g.a, p.g.opts_a)}${sc(p.bi, p.g, "as")}</div>
+        <div class="fl"><span class="tiny muted">Home</span>${teamSelect(`data-b="${p.bi}" data-g="${p.g.i}" data-f="h"`, p.g.h, p.g.opts_h)}${sc(p.bi, p.g, "hs")}</div></div>`
+    : `<div class="fix error"><div class="small"><b>${esc(wkName(B[p.bi]))}</b> · ${esc(p.msg)}</div><div class="fl"><span class="tiny muted">Team</span>${teamSelect(`data-b="${p.bi}" data-r="${p.rank.tab}|${p.rank.i}"`, null, [])}</div></div>`;
   return `<div class="box"><h2>Review import</h2>
-    <div class="row"><label>Year <input type="number" id="ry" value="${b.year || ""}" style="width:90px"></label><b style="font:14px var(--px)">${esc(Core.weekLabel(u.ph, u.wk))}</b></div>
-    <div class="tiles" style="margin-top:10px"><div class="tile"><b>${b.games.length}</b><span>games read</span></div><div class="tile"><b>${b.ranks && b.ranks.major ? b.ranks.major.length : 0}</b><span>ranked teams</span></div><div class="tile"><b>${b.files}</b><span>screenshots</span></div>
-    ${b.checks ? `<div class="tile"><b class="${b.checks.bad.length ? "l" : "w"}">${b.checks.ok}/${b.checks.ok + b.checks.bad.length}</b><span>poll records match games</span></div>` : ""}</div>
-    ${already ? `<p class="small" style="color:var(--warn)">You already saved ${already} games for this week. Saving replaces matching games.</p>` : ""}
-    ${iss.length ? `<h3>Needs a look (${iss.length})</h3><ul class="issues small">${iss.map(i => `<li class="${i.level}">${esc(i.msg)}</li>`).join("")}</ul>` : `<p class="w">Everything read cleanly.</p>`}
-    ${b.checks && b.checks.bad.length ? `<details><summary>Poll records that don't match saved games (${b.checks.bad.length})</summary><p class="small muted">Usually means an earlier week hasn't been imported yet.</p><table class="small"><tbody>${b.checks.bad.map(x => `<tr><td>${esc(x.name)}</td><td>poll ${x.poll}</td><td>games ${x.games}</td></tr>`).join("")}</tbody></table></details>` : ""}
-    <div class="row" style="margin-top:12px"><button class="btn gold" id="saveB" ${b.year && b.k != null ? "" : "disabled"}>Save week</button>${b.k == null ? `<span class="small" style="color:var(--err)">No Schedule or Postseason pages found: add them with the rankings.</span>` : ""}<button class="btn" id="cancelB">Cancel</button>${errs ? `<span class="small" style="color:var(--err)">${errs} problem${errs > 1 ? "s" : ""}: lines still unreadable are skipped.</span>` : ""}</div></div>
-    <div class="box"><h2>Games</h2><p class="small muted">Away on the left, home on the right. Edit any code or score; flagged lines are listed first.</p>
-    <datalist id="codes">${codes.map(t => `<option value="${esc(t.code)}">${esc(t.name)}</option>`).join("")}</datalist>
-    <div class="scroll"><table><thead><tr><th>Away</th><th></th><th></th><th>Home</th><th></th><th class="hide-sm">Read as</th></tr></thead><tbody>${order.map(gameRow).join("")}</tbody></table></div></div>
-    ${b.ranks ? Object.keys(b.ranks).map(tab => `<div class="box"><h2>${tab === "major" ? "Major" : "Minor"} rankings</h2><div class="scroll"><table><tbody>${b.ranks[tab].map((r, i) => `<tr class="${r.t ? "" : "hl"}"><td class="n rk">${r.r}</td><td><input class="cd ${r.t ? "" : "bad"}" list="codes" data-r="${tab}|${i}" value="${esc(r.t ? T(r.t).code : "")}" placeholder="code"></td><td class="small">${esc(r.name)}</td><td class="n">${rec(r.w, r.l)}</td></tr>`).join("")}</tbody></table></div></div>`).join("") : ""}`;
+    <p class="small muted">${M.files} screenshots · ${B.length} week${B.length === 1 ? "" : "s"} · ${grps.length} season${grps.length === 1 ? "" : "s"}${M.sessions > 1 ? " · sorted by " + (M.useTime ? "screenshot time" : "file order and week numbers") : ""}</p>
+    <div class="row">${grps.map(gp => { const y = B.find(x => x.grp === gp).year; return `<label class="small">Season <input type="number" class="ry" data-grp="${esc(gp)}" value="${y || ""}" style="width:84px;${y ? "" : "border-color:var(--err)"}"></label>`; }).join("")}</div>
+    ${B.length ? `<div class="scroll" style="margin-top:10px"><table class="small"><thead><tr><th>Season</th><th>Week</th><th class="n">Games</th><th class="n">Ranked</th><th class="n">Poll check</th><th class="n">To fix</th></tr></thead><tbody>
+      ${B.map((bb, bi) => { const pr = allP[bi]; const already = bb.year ? App.db.games.filter(g => g.y === bb.year && Core.key(g.ph, g.wk) === bb.k).length : 0; const rn = bb.ranks ? Object.values(bb.ranks).reduce((s, r) => s + r.length, 0) : 0;
+        return `<tr class="link ${bi === sel ? "hl" : ""}" data-sel="${bi}"><td>${bb.year || "?"}</td><td>${esc(wkName(bb))}${already ? ' <span class="tag">replaces saved</span>' : ""}</td><td class="n">${bb.games.length}</td><td class="n">${rn || '<span class="l">none</span>'}</td><td class="n">${bb.checks ? `<span class="${bb.checks.bad.length ? "l" : "w"}">${bb.checks.ok}/${bb.checks.ok + bb.checks.bad.length}</span>` : "—"}</td><td class="n ${pr.some(p => p.level === "error") ? "l" : ""}">${pr.length || ""}</td></tr>`; }).join("")}
+    </tbody></table></div>` : ""}
+    ${miss.map(m => `<p class="small" style="color:var(--warn)">Not imported yet for ${m.y}: week${m.w.length > 1 ? "s" : ""} ${m.w.join(", ")}. Poll checks after ${m.w.length > 1 ? "those" : "that week"} won't match until ${m.w.length > 1 ? "they're" : "it's"} in.</p>`).join("")}
+    ${other.length ? `<ul class="issues small">${other.map(i => `<li class="${i.level}">${esc(i.msg)}</li>`).join("")}</ul>` : ""}
+    <div class="row" style="margin-top:12px"><button class="btn gold" id="saveB" ${B.length && B.every(x => x.year) && !M.block ? "" : "disabled"}>Save ${B.length > 1 ? "all " + B.length + " weeks" : "week"}</button><button class="btn" id="cancelB">Cancel</button>${errs ? `<span class="small" style="color:var(--err)">${errs} game${errs > 1 ? "s" : ""} still need a team. Unfixed ones are skipped.</span>` : ""}</div></div>
+    ${flat.length ? `<div class="box"><h2>Needs a look (${flat.length})</h2><p class="small muted">Pick the right team from the list. The app remembers it, so the same code is read correctly from now on.</p>${flat.map(fixRow).join("")}</div>` : B.length ? `<p class="w" style="margin:14px 0">Everything read cleanly.</p>` : ""}
+    ${b ? `<div class="box"><h2>${esc(wkName(b))}</h2>
+      ${b.checks && b.checks.bad.length ? `<details><summary>Poll records that don't match (${b.checks.bad.length})</summary><p class="small muted">Usually an earlier week that isn't imported, or a game above that's still unfixed.</p><table class="small"><tbody>${b.checks.bad.map(x => `<tr><td>${esc(x.name)}</td><td>poll ${x.poll}</td><td>games ${x.games}</td></tr>`).join("")}</tbody></table></details>` : ""}
+      <details><summary>All ${b.games.length} games</summary><p class="small muted">Away left, home right. Tap a code to change it.</p><div class="scroll"><table><tbody>${b.games.map(g => gameRow(sel, g, false)).join("")}</tbody></table></div></details></div>` : ""}`;
 }
 function bindReview() {
-  const b = App.pending && App.pending.batch; if (!b) return;
-  const R = Core.resolver(App.db, App.teams);
-  document.querySelectorAll("[data-g]").forEach(el => el.addEventListener("change", () => {
-    const g = b.games[+el.dataset.g]; const f = el.dataset.f;
-    if (f === "a" || f === "h") { g[f] = R.code(el.value); el.classList.toggle("bad", !g[f]); }
-    else g[f] = el.value === "" ? null : +el.value;
-    if (g.a && g.h && Number.isFinite(g.as) && Number.isFinite(g.hs)) { g.bad = false; g.unsure = 0; }
+  const P = App.pending; if (!P || !P.many) return; const M = P.many;
+  const setTeam = el => { const bb = M.batches[+el.dataset.b]; const id = el.value || null;
+    if (el.dataset.r) { const [tab, i] = el.dataset.r.split("|"); bb.ranks[tab][+i].t = id; }
+    else { const g = bb.games[+el.dataset.g]; g[el.dataset.f] = id; g.guessed = (g.guessed || []).filter(s => s !== el.dataset.f); if (!g.guessed.length) delete g.guessed; if (g.a && g.h && Number.isFinite(g.as) && Number.isFinite(g.hs)) { g.bad = false; g.unsure = 0; } }
+    el.classList.toggle("bad", !id); };
+  document.querySelectorAll("select.pick").forEach(el => el.addEventListener("change", () => setTeam(el)));
+  document.querySelectorAll("button.pickbtn").forEach(el => el.addEventListener("click", () => {
+    const bb = M.batches[+el.dataset.b]; const g = bb.games[+el.dataset.g]; const wrap = document.createElement("span");
+    wrap.innerHTML = teamSelect(`data-b="${el.dataset.b}" data-g="${el.dataset.g}" data-f="${el.dataset.f}"`, g[el.dataset.f], g["opts_" + el.dataset.f]);
+    const s = wrap.firstChild; el.replaceWith(s); s.addEventListener("change", () => setTeam(s)); s.focus();
   }));
-  document.querySelectorAll("[data-r]").forEach(el => el.addEventListener("change", () => { const [tab, i] = el.dataset.r.split("|"); const r = b.ranks[tab][+i]; r.t = R.code(el.value); el.classList.toggle("bad", !r.t); }));
-  $("#ry").addEventListener("input", e => { b.year = +e.target.value || null; $("#saveB").disabled = !b.year || b.k == null; });
+  document.querySelectorAll("input.sc").forEach(el => el.addEventListener("input", () => { const g = M.batches[+el.dataset.b].games[+el.dataset.g]; g[el.dataset.f] = el.value === "" ? null : +el.value; if (g.a && g.h && Number.isFinite(g.as) && Number.isFinite(g.hs)) { g.bad = false; } }));
+  document.querySelectorAll("[data-sel]").forEach(el => el.addEventListener("click", () => { P.sel = +el.dataset.sel; render(true); }));
+  document.querySelectorAll("input.ry").forEach(el => el.addEventListener("input", () => { const y = +el.value || null; M.batches.forEach(b => { if (b.grp === el.dataset.grp) b.year = y; }); $("#saveB").disabled = M.block || !M.batches.length || !M.batches.every(b => b.year); }));
   $("#cancelB").addEventListener("click", () => { App.pending = null; render(); });
   $("#saveB").addEventListener("click", async () => {
-    const res = Core.commit(App.db, App.teams, b); await save(); App.pending = null;
-    toast(`Saved: ${res.added} new, ${res.replaced} replaced${res.dupes ? ", " + res.dupes + " already had" : ""}.`); location.hash = "#/";
+    // Remember every code/name that was fixed or guessed, so the same screen text matches next time.
+    const alias = (id, txt, field) => { if (!id || !txt) return; const r = App.db.reg.find(x => x.id === id); if (!r) return; const list = r[field] = r[field] || [field === "codes" ? r.code : r.name]; if (!list.some(c => Core.norm(c) === Core.norm(txt))) list.push(txt); };
+    let added = 0, replaced = 0, learned = 0;
+    for (const b of M.batches.slice().sort((x, y) => x.year - y.year || x.k - y.k)) {
+      b.games.forEach(g => { for (const [id, txt] of [[g.a, g.at], [g.h, g.ht]]) if (txt && id && Core.norm(txt) !== Core.norm(T(id).code)) { alias(id, txt, "codes"); learned++; } });
+      if (b.ranks) for (const tab in b.ranks) b.ranks[tab].forEach(r => { if (r.t && r.name && Core.norm(r.name) !== Core.norm(T(r.t).name)) alias(r.t, r.name, "names"); });
+      const res = Core.commit(App.db, App.teams, b); added += res.added; replaced += res.replaced;
+    }
+    await save(); const n = M.batches.length; App.pending = null;
+    toast(`Saved ${n} week${n > 1 ? "s" : ""} (${[...new Set(M.batches.map(b => b.year))].join(", ")}): ${added} new games${replaced ? ", " + replaced + " replaced" : ""}.`); location.hash = "#/";
   });
 }
 

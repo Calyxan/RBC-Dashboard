@@ -9,12 +9,12 @@ A home-screen web app that reads your Retro Bowl College schedule and ranking sc
 4. After a minute the site is live at `https://YOUR-NAME.github.io/rbc-league/`.
 5. On your iPhone, open that link in **Safari**, tap **Share → Add to Home Screen**.
 
-## Each week
-1. Tap **+ Import week**.
-2. Select every Schedule page for that week (or every Postseason / Season End page) **plus the 3 Ranking pages**.
-3. Check the review screen. Anything flagged is listed first and can be edited. Tap **Save week**.
+## Importing
+1. Tap **+ Import**.
+2. Select the screenshots: one week, or a whole pile of weeks and seasons at once. The app splits them by when each screenshot was taken (a gap of 3+ minutes starts a new week) and the year on the ranking pages. Each week needs its Schedule pages (or Postseason / Season End pages) **plus the 3 Ranking pages**. The app sorts them into weeks and matches each ranking page to its week by the records.
+3. Fix anything under **Needs a look** by picking the right team. The app remembers each fix. Tap **Save**.
 
-Import one week at a time. Re-importing a week replaces it. A mistaken week can be deleted under **Data**.
+Re-importing a week replaces it. A mistaken week can be deleted under **Data**.
 
 ## Updating teams
 Replace `uniforms.xlsx` in the repository with a new version (same name). The app reloads it every time it opens. It matches teams by code first, then by name, so a recolor, a rename or a new code all keep that team's history.
