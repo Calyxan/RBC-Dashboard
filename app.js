@@ -151,7 +151,7 @@ Pages.home = () => {
     <p><a class="btn small" href="#/week?y=${y}&k=${k}">All ${wk.length} games</a></p>
   </div>
   <div class="grid g2">
-    ${poll.length ? `<div class="box"><h2>Top 10</h2>${pollTable(S, y, pk, poll, "home-poll")}<p><a class="btn small" href="#/polls?y=${y}&k=${pk}">Full poll</a></p></div>` : ""}
+    ${poll.length ? `<div class="box"><h2>Top 10</h2>${pollTable(S, y, pk, poll, "home-poll")}<p class="row"><a class="btn small" href="#/polls?y=${y}&k=${pk}">Full poll</a><a class="btn small" href="#/polls?y=${y}&v=cmp">Compare with mine</a></p></div>` : ""}
     <div class="box"><h2>Still unbeaten</h2>${unbeaten.length ? `<table><tbody>${unbeaten.slice(0, 12).map(r => `<tr><td>${team(r.id)}</td><td class="n">${rec(r.w, r.l)}</td><td class="n muted small">${esc(r.level)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No unbeaten teams left.</div>`}
     ${streaks.length ? `<h3>Longest active win streaks</h3><table><tbody>${streaks.map(x => `<tr><td>${team(x.t.id)}</td><td class="n">${x.s.n} W</td></tr>`).join("")}</tbody></table>` : ""}</div>
   </div>
@@ -269,17 +269,23 @@ Pages.team.after = (q, id) => { const fb = $("#favB"); if (fb) fb.addEventListen
 function gameLine(g, id) { const o = g.a === id ? g.h : g.a; const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as; return `${us}-${th} ${g.h === id || g.n ? "vs" : "@"} ${team(o)} <span class="muted small">${g.y} ${esc(g.label)}</span>`; }
 function streakSpan(gs) { if (!gs.length) return ""; const a = gs[0], b = gs[gs.length - 1]; return `<span class="muted small">(${a.y} ${esc(a.label)} – ${b.y} ${esc(b.label)})</span>`; }
 function pollChart(S, id, y) {
-  const ks = S.rankKeys[y] || []; if (ks.length < 2) return "";
-  const pts = ks.map((k, i) => { const r = S.poll(y, k).find(x => x.t === id); return { i, k, r: r ? r.r : null }; });
-  if (!pts.some(p => p.r)) return `<p class="small muted">Not ranked in ${y}.</p>`;
-  const W = 640, H = 170, px = i => 30 + i * (W - 44) / Math.max(1, ks.length - 1), py = r => 12 + (r - 1) * (H - 34) / 29;
-  let path = "", on = false; pts.forEach(p => { if (p.r) { path += (on ? "L" : "M") + px(p.i).toFixed(1) + "," + py(p.r).toFixed(1); on = true; } else on = false; });
-  const t = T(id);
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block;margin:0 auto 8px" role="img" aria-label="Poll position by week">
+  const tab = S.levelOf(y, id) === "FCS" ? "minor" : "major";
+  const ks = [...new Set([...(S.rankKeys[y] || []), ...S.myKeys(y)])].sort((a, b) => a - b); if (ks.length < 2) return "";
+  const gameAt = k => { const r = (S.rankKeys[y] || []).includes(k) ? S.poll(y, k, tab).find(x => x.t === id) : null; return r ? r.r : null; };
+  const mineAt = k => { if (!S.myKeys(y).includes(k)) return null; const r = S.myPoll(y, k, tab).find(x => x.t === id); return r && r.r <= 30 ? r.r : null; };
+  const pts = ks.map((k, i) => ({ i, k, g: gameAt(k), m: mineAt(k) }));
+  if (!pts.some(p => p.g || p.m)) return `<p class="small muted">Not ranked in ${y} by either poll.</p>`;
+  const W = 640, H = 180, px = i => 30 + i * (W - 44) / Math.max(1, ks.length - 1), py = r => 12 + (r - 1) * (H - 44) / 29;
+  const line = f => { let d = "", on = false; pts.forEach(p => { const r = f(p); if (r) { d += (on ? "L" : "M") + px(p.i).toFixed(1) + "," + py(r).toFixed(1); on = true; } else on = false; }); return d; };
+  const t = T(id); const col = "#" + (t.c1 === "FFFFFF" ? t.c2 : t.c1); const lab = k => Core.weekLabel(Core.unkey(k).ph, Core.unkey(k).wk);
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block;margin:0 auto 4px" role="img" aria-label="Poll position by week, game's poll and mine">
     ${[1, 10, 20, 30].map(r => `<line x1="30" x2="${W - 14}" y1="${py(r)}" y2="${py(r)}" stroke="#124a94"/><text x="4" y="${py(r) + 3}">#${r}</text>`).join("")}
-    <path d="${path}" fill="none" stroke="#${t.c1 === "FFFFFF" ? t.c2 : t.c1}" stroke-width="3"/><path d="${path}" fill="none" stroke="#fff" stroke-width="1" opacity=".5"/>
-    ${pts.filter(p => p.r).map(p => `<circle cx="${px(p.i)}" cy="${py(p.r)}" r="4" fill="#fff"><title>${Core.weekLabel(Core.unkey(p.k).ph, Core.unkey(p.k).wk)}: #${p.r}</title></circle>`).join("")}
-    ${pts.map(p => `<text x="${px(p.i) - 8}" y="${H - 4}">${Core.weekLabel(Core.unkey(p.k).ph, Core.unkey(p.k).wk, true)}</text>`).filter((_, i) => ks.length <= 12 || i % 2 === 0).join("")}
+    <path d="${line(p => p.m)}" fill="none" stroke="#d8c48e" stroke-width="2.5" stroke-dasharray="6 4"/>
+    <path d="${line(p => p.g)}" fill="none" stroke="${col}" stroke-width="3"/><path d="${line(p => p.g)}" fill="none" stroke="#fff" stroke-width="1" opacity=".5"/>
+    ${pts.filter(p => p.g).map(p => `<circle cx="${px(p.i)}" cy="${py(p.g)}" r="4" fill="#fff"><title>${lab(p.k)}: game #${p.g}</title></circle>`).join("")}
+    ${pts.filter(p => p.m).map(p => `<rect x="${px(p.i) - 3}" y="${py(p.m) - 3}" width="6" height="6" fill="#d8c48e"><title>${lab(p.k)}: mine #${p.m}</title></rect>`).join("")}
+    ${pts.map(p => `<text x="${px(p.i) - 8}" y="${H - 16}">${Core.weekLabel(Core.unkey(p.k).ph, Core.unkey(p.k).wk, true)}</text>`).filter((_, i) => ks.length <= 12 || i % 2 === 0).join("")}
+    <circle cx="36" cy="${H - 4}" r="4" fill="#fff"/><text x="44" y="${H - 1}">Game's poll</text><rect x="133" y="${H - 7}" width="6" height="6" fill="#d8c48e"/><text x="144" y="${H - 1}">My poll</text>
   </svg>`;
 }
 
@@ -309,13 +315,51 @@ Pages.h2h = (q) => {
 Pages.h2h.after = () => bindParams("#/h2h");
 
 Pages.polls = (q) => {
-  const S = stats(); const ys = Object.keys(S.rankKeys).map(Number).sort((a, b) => b - a); if (!ys.length) return `<div class="empty">No rankings yet. Include the Ranking pages when you import a week.</div>`;
-  const y = +(q.get("y") || ys[0]); const ks = S.rankKeys[y] || []; const k = +(q.get("k") || ks[ks.length - 1]); const tab = q.get("tab") || "major";
-  const rows = S.poll(y, k, tab);
-  const tops = {}; ks.forEach(k2 => { const r = S.poll(y, k2)[0]; if (r && r.r === 1) tops[r.t] = (tops[r.t] || 0) + 1; });
-  return `<div class="box"><h2>Poll</h2><div class="row">${sel("y", ys.map(x => [x, x]), y)}${sel("k", ks.map(x => { const u = Core.unkey(x); return [x, Core.weekLabel(u.ph, u.wk)]; }), k)}${segBtns("tab", [["major", "Major"], ["minor", "Minor"]], tab)}</div>
-  ${rows.length ? pollTable(S, y, k, rows, "pt") : `<div class="empty">No ${tab} poll for that week.</div>`}</div>
-  <div class="box"><h2>Weeks at #1 in ${y}</h2><table><tbody>${Object.entries(tops).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<tr><td>${team(t)}</td><td class="n">${n}</td></tr>`).join("")}</tbody></table></div>`;
+  const S = stats(); const ys = [...new Set([...Object.keys(S.rankKeys).map(Number), ...S.years.filter(y => S.myKeys(y).length)])].sort((a, b) => b - a);
+  if (!ys.length) return `<div class="empty">No polls yet. The game's poll comes from the Ranking pages; mine starts after week ${4}.</div>`;
+  const y = +(q.get("y") || ys[0]); const view = q.get("v") || "game"; const tab = q.get("tab") || "major";
+  const gk = S.rankKeys[y] || [], mk = S.myKeys(y);
+  const ks = view === "game" ? gk : view === "mine" ? mk : mk.filter(k => gk.some(x => x <= k));
+  const k = ks.includes(+q.get("k")) ? +q.get("k") : ks[ks.length - 1];
+  const head = `<div class="row">${sel("y", ys.map(x => [x, x]), y)}${ks.length ? sel("k", ks.map(x => { const u = Core.unkey(x); return [x, Core.weekLabel(u.ph, u.wk)]; }), k) : ""}${segBtns("tab", [["major", "Major"], ["minor", "Minor"]], tab)}</div>
+    <div class="row" style="margin-top:8px">${segBtns("v", [["game", "Game's poll"], ["mine", "My poll"], ["cmp", "Compare"]], view)}</div>`;
+  const about = `<p class="tiny muted">My poll starts after week 4. It blends strength of record (65%: results against what a #25 team would expect versus the same opponents) with rating (35%: schedule-adjusted margin, capped at 24). FBS teams are Major, FCS teams are Minor.</p>`;
+  if (!ks.length) return `<div class="box"><h2>Polls</h2>${head}<div class="empty">${view === "game" ? "No Ranking pages imported for " + y + "." : "My poll starts after week 4."}</div>${about}</div>`;
+  if (view === "game" || view === "mine") {
+    const rows = (view === "game" ? S.poll(y, k, tab) : S.myPoll(y, k, tab)).slice(0, 30);
+    const prevK = ks[ks.indexOf(k) - 1];
+    const other = view === "game" ? (id => S.myPoll(y, k, tab).find(x => x.t === id)) : (id => S.poll(y, gk.filter(x => x <= k).pop(), tab).find(x => x.t === id));
+    const prevOf = id => { if (prevK == null) return null; const r = (view === "game" ? S.poll(y, prevK, tab) : S.myPoll(y, prevK, tab)).find(x => x.t === id); return r ? r.r : null; };
+    const tops = {}; ks.forEach(k2 => { const r = (view === "game" ? S.poll(y, k2, tab) : S.myPoll(y, k2, tab))[0]; if (r) tops[r.t] = (tops[r.t] || 0) + 1; });
+    return `<div class="box"><h2>${view === "game" ? "Game's poll" : "My poll"}</h2>${head}
+      <table id="pt"><thead><tr><th class="n">#</th><th>Team</th><th class="n">W-L</th><th class="n"></th><th class="n">${view === "game" ? "Mine" : "Game"}</th></tr></thead><tbody>${rows.map(r => { const pv = view === "game" ? r.p : prevOf(r.t); const mv = pv ? pv - r.r : null; const o = other(r.t);
+        return `<tr><td class="n rk">${r.r}</td><td>${team(r.t)}</td><td class="n">${rec(r.w, r.l)}</td><td class="n small ${mv > 0 ? "up" : mv < 0 ? "down" : "muted"}">${mv == null ? "" : mv > 0 ? "▲" + mv : mv < 0 ? "▼" + (-mv) : "–"}</td><td class="n small ${o && Math.abs(o.r - r.r) >= 8 ? "l" : "muted"}">${o && o.r <= 30 ? "#" + o.r : view === "game" ? (o ? "#" + o.r : "—") : "NR"}</td></tr>`; }).join("")}</tbody></table>${about}</div>
+      <div class="box"><h2>Weeks at #1 in ${y}</h2><table><tbody>${Object.entries(tops).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<tr><td>${team(t)}</td><td class="n">${n}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  // Compare
+  const gpk = gk.filter(x => x <= k).pop(); const G30 = S.poll(y, gpk, tab).slice(0, 30); const mine = S.myPoll(y, k, tab); const M30 = mine.slice(0, 30);
+  const myR = id => { const r = mine.find(x => x.t === id); return r ? r.r : null; };
+  const ids = [...new Set([...G30.map(r => r.t), ...M30.map(r => r.t)])];
+  const rows = ids.map(id => { const g = G30.find(r => r.t === id), m = myR(id); const rr = g || mine.find(x => x.t === id) || {}; return { id, g: g ? g.r : null, m, w: rr.w, l: rr.l }; });
+  rows.sort((a, b) => Math.min(a.g || 99, a.m || 99) - Math.min(b.g || 99, b.m || 99) || (a.g || 99) - (b.g || 99));
+  const gap = r => (r.g || 31) - (Math.min(r.m || 31, 31));
+  const weLike = rows.filter(r => gap(r) >= 5).sort((a, b) => gap(b) - gap(a)).slice(0, 5), theyLike = rows.filter(r => gap(r) <= -5).sort((a, b) => gap(a) - gap(b)).slice(0, 5);
+  // Agreement over the season: shared teams in each week's top 10, and same #1.
+  const agree = mk.map(k2 => { const g2 = gk.filter(x => x <= k2).pop(); if (g2 == null) return null; const a = S.poll(y, g2, tab).slice(0, 10).map(r => r.t), b = S.myPoll(y, k2, tab).slice(0, 10).map(r => r.t); return { k: k2, n: a.filter(t => b.includes(t)).length, one: a[0] && a[0] === b[0] }; }).filter(Boolean);
+  const cur = agree.find(x => x.k === k);
+  return `<div class="box"><h2>Compare polls</h2>${head}
+    <div class="tiles" style="margin-top:10px">
+      <div class="tile"><b>${cur ? cur.n + "/10" : "—"}</b><span>top 10 in common this week</span></div>
+      <div class="tile"><b>${agree.length ? (agree.reduce((a, x) => a + x.n, 0) / agree.length).toFixed(1) + "/10" : "—"}</b><span>average this season</span></div>
+      <div class="tile"><b>${agree.filter(x => x.one).length}/${agree.length}</b><span>weeks with the same #1</span></div>
+    </div>
+    <div class="scroll" style="margin-top:10px"><table id="cmp"><thead><tr><th>Team</th><th class="n">W-L</th><th class="n">Game</th><th class="n">Mine</th><th class="n">Gap</th></tr></thead><tbody>
+    ${rows.map(r => { const d = gap(r); return `<tr><td>${team(r.id)}</td><td class="n">${r.w != null ? rec(r.w, r.l) : ""}</td><td class="n rk">${r.g ? "#" + r.g : "NR"}</td><td class="n rk">${r.m && r.m <= 30 ? "#" + r.m : "NR"}</td><td class="n small ${Math.abs(d) >= 8 ? (d > 0 ? "w" : "l") : "muted"}">${d === 0 ? "=" : (d > 0 ? "▲" : "▼") + Math.abs(d) + (r.g && r.m && r.m <= 30 ? "" : "+")}</td></tr>`; }).join("")}
+    </tbody></table></div><p class="tiny muted">Gap: ▲ means I rank the team higher than the game does; "+" means one poll doesn't rank them in its top 30.</p></div>
+  <div class="grid g2">
+    <div class="box"><h2>I like more</h2>${weLike.length ? `<table><tbody>${weLike.map(r => `<tr><td>${team(r.id)}</td><td class="n small">game ${r.g ? "#" + r.g : "NR"} · mine #${r.m}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No big gaps.</div>`}</div>
+    <div class="box"><h2>The game likes more</h2>${theyLike.length ? `<table><tbody>${theyLike.map(r => `<tr><td>${team(r.id)}</td><td class="n small">game #${r.g} · mine ${r.m ? "#" + r.m : "NR"}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No big gaps.</div>`}</div>
+  </div>`;
 };
 Pages.polls.after = () => { bindParams("#/polls"); bindSeg("#/polls"); };
 

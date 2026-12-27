@@ -454,6 +454,33 @@
       S.rating[y] = { rt, sos };
       ids.forEach(id => { const r = ts[id + "|" + y]; if (r) { r.rt = rt[id]; r.sos = sos[id]; } });
     }
+    // Our own poll. Starts in week 4 (before that there's too little to go on). Each team's score blends
+    // strength of record (65%: how its results compare with what a #25 team would expect against the same
+    // opponents and venues) with its rating (35%: schedule-adjusted margin, capped at 24). Major = FBS, Minor = FCS.
+    const MY_START = 4; const mpCache = {};
+    const solve = gs => { const ids = [...new Set(gs.flatMap(g => [g.a, g.h]))]; const rt = {}, opps = {}, marg = {}; ids.forEach(id => { rt[id] = 0; opps[id] = []; marg[id] = []; });
+      for (const g of gs) { const m = Math.max(-24, Math.min(24, g.hs - g.as)) - (g.n ? 0 : 2); marg[g.h].push(m); marg[g.a].push(-m); opps[g.h].push(g.a); opps[g.a].push(g.h); }
+      for (let it = 0; it < 60; it++) { const nx = {}; for (const id of ids) { const n = opps[id].length; nx[id] = marg[id].reduce((a, v) => a + v, 0) / n + opps[id].reduce((a, o) => a + rt[o], 0) / n; } const mean = ids.reduce((a, id) => a + nx[id], 0) / ids.length; ids.forEach(id => rt[id] = nx[id] - mean); }
+      return rt; };
+    S.myKeys = y => [...new Set(G.filter(g => g.y === y).map(g => g.k))].sort((a, b) => a - b).filter(k => k >= MY_START);
+    S.myPollAll = (y, k) => {
+      const ck = y + "|" + k; if (mpCache[ck]) return mpCache[ck];
+      const gs = G.filter(g => g.y === y && g.k <= k && g.as !== g.hs); const rt = solve(gs);
+      const rec = {}; gs.forEach(g => [g.a, g.h].forEach(t => (rec[t] = rec[t] || { w: 0, l: 0, gs: [] }).gs.push(g))); gs.forEach(g => { rec[g.w].w++; rec[g.l].l++; });
+      const out = {};
+      for (const lv of ["FBS", "FCS"]) {
+        const ids = Object.keys(rec).filter(t => levelOf(y, t) === lv && rec[t].gs.length >= 2); if (!ids.length) { out[lv] = []; continue; }
+        const byRt = ids.slice().sort((a, b) => rt[b] - rt[a]); const bench = rt[byRt[Math.min(24, byRt.length - 1)]];
+        const sor = {}; ids.forEach(t => { sor[t] = rec[t].gs.reduce((a, g) => { const opp = g.a === t ? g.h : g.a; const ven = g.n ? 0 : g.h === t ? 2 : -2; const p = 1 / (1 + Math.exp(-(bench - rt[opp] + ven) / 7)); return a + ((g.w === t ? 1 : 0) - p); }, 0); });
+        const sd = (f) => { const m = ids.reduce((a, t) => a + f(t), 0) / ids.length; return Math.sqrt(ids.reduce((a, t) => a + (f(t) - m) ** 2, 0) / ids.length) || 1; };
+        const s1 = sd(t => sor[t]), s2 = sd(t => rt[t]);
+        const list = ids.map(t => ({ t, w: rec[t].w, l: rec[t].l, sor: sor[t], rt: rt[t], sc: 0.65 * sor[t] / s1 + 0.35 * rt[t] / s2 })).sort((a, b) => b.sc - a.sc || b.rt - a.rt);
+        list.forEach((x, i) => x.r = i + 1); out[lv] = list;
+      }
+      return mpCache[ck] = out;
+    };
+    S.myPoll = (y, k, tab) => { const ks = S.myKeys(y).filter(x => x <= k); if (!ks.length) return []; return S.myPollAll(y, ks[ks.length - 1])[tab === "minor" ? "FCS" : "FBS"] || []; };
+    S.myRank = (y, k, id) => { const r = S.myPoll(y, k, levelOf(y, id) === "FCS" ? "minor" : "major").find(x => x.t === id); return r ? r.r : null; };
     // All-time per team
     const at = {};
     for (const k in ts) { const r = ts[k]; const a = at[r.id] = at[r.id] || { id: r.id, seasons: 0, w: 0, l: 0, tie: 0, pf: 0, pa: 0, cw: 0, cl: 0, pw: 0, pl: 0, confTitles: 0, champs: 0, bowlW: 0, bowlL: 0, poW: 0, poL: 0, po: 0, weeksRanked: 0, weeksTop: 0, finals: 0 };
