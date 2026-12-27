@@ -143,9 +143,9 @@
     const brackets = {};
     for (const p of weekScreens) {
       if (p.dup) continue;
-      if (p.kind === "schedule") for (const g of p.games) {
+      if (p.kind === "schedule") for (const [gi, g] of p.games.entries()) {
         if (g.bad) { push({ ph: uk.ph, wk: uk.wk, a: null, h: null, as: null, hs: null, type: "reg", neutral: false, bad: true }, g.raw); continue; }
-        push({ ph: uk.ph, wk: uk.wk, a: R.code(g.away), h: R.code(g.home), at: g.away, ht: g.home, as: g.as, hs: g.hs, type: uk.ph === "R" ? "reg" : "post", neutral: false, unsure: g.unsure }, g.raw);
+        push({ ph: uk.ph, wk: uk.wk, a: R.code(g.away), h: R.code(g.home), at: g.away, ht: g.home, as: g.as, hs: g.hs, type: uk.ph === "R" ? "reg" : "post", neutral: false, unsure: g.unsure, me: p.page === 1 && gi === 0 ? 1 : 0 }, g.raw);
       }
       if (p.kind === "titled") for (const g of p.games) {
         if (g.bad) { push({ ph: uk.ph, wk: uk.wk, a: null, h: null, type: "post", bad: true, title: g.title }, g.raw); continue; }
@@ -290,6 +290,21 @@
     if (out.years.includes(null)) out.issues.push({ level: "error", msg: "Couldn't tell the season for some weeks (no ranking pages near them). Type the year for those below." });
     return out;
   }
+  // The coached team is always the first game on schedule page 1. A team first in 4+ games of a season is
+  // the one being coached. Weeks saved before this was tracked use the first stored game of that week.
+  function coaching(db) {
+    const byY = {};
+    const weeks = {}; db.games.forEach(g => { if (g.ph !== "R" && g.ph !== "S") return; const wk = g.y + "|" + g.ph + g.wk; (weeks[wk] = weeks[wk] || []).push(g); });
+    for (const list of Object.values(weeks)) {
+      const g = list.find(x => x.me) || (list.some(x => "me" in x) ? null : list[0]); if (!g) continue;
+      const y = byY[g.y] = byY[g.y] || {};
+      // Which side is "me" is unknown from one game; count both and let the season decide.
+      y[g.a] = (y[g.a] || 0) + 1; y[g.h] = (y[g.h] || 0) + 1;
+    }
+    const out = {};
+    for (const y in byY) { const best = Object.entries(byY[y]).sort((a, b) => b[1] - a[1]); if (best.length && best[0][1] >= 4 && (!best[1] || best[1][1] < best[0][1])) out[y] = { id: best[0][0], n: best[0][1] }; else if (best.length) out[y] = { id: null, cand: best[0][0], n: best[0][1] }; }
+    return out;
+  }
   function titleCase(s) { return String(s || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Sec|Acc|Aac|Mac|Fbs|Fcs|Asun|Ccg)\b/g, m => m.toUpperCase()); }
   function mergeBrackets(a, b) { const out = JSON.parse(JSON.stringify(a || {})); for (const l in b) { const o = out[l] = out[l] || { r1: [], teams: [], labels: {} }; o.teams = [...new Set([...o.teams, ...b[l].teams])]; o.r1 = [...new Set([...o.r1, ...b[l].r1])]; Object.assign(o.labels, b[l].labels); } return out; }
   function seedRanks(db, year, k, batchRanks) {
@@ -315,7 +330,7 @@
     let replaced = 0, added = 0, dupes = 0;
     for (const g of good) {
       const rec = { y, ph: g.ph, wk: g.wk, a: g.a, h: g.h, as: g.as, hs: g.hs, n: g.neutral ? 1 : 0, t: g.type, b: id };
-      if (g.title) rec.ti = g.title; if (g.loc) rec.lo = g.loc; if (g.level) rec.lv = g.level;
+      if (g.title) rec.ti = g.title; if (g.loc) rec.lo = g.loc; if (g.level) rec.lv = g.level; if (g.me) rec.me = 1;
       const pair = [g.a, g.h].sort().join("|");
       let idx = -1;
       if (g.ph === "P") idx = db.games.findIndex(x => x.y === y && x.ph === "P" && [x.a, x.h].sort().join("|") === pair);
@@ -441,5 +456,5 @@
     return S;
   }
 
-  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, commit, removeBatch, stats, titleCase, NEUTRAL };
+  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, coaching, commit, removeBatch, stats, titleCase, NEUTRAL };
 });

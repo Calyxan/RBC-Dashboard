@@ -15,7 +15,7 @@ const Store = {
 };
 
 const App = { db: null, teams: {}, teamReport: null, S: null, pending: null, sheetStatus: "" };
-async function save() { await Store.set("db", App.db); App.S = null; }
+async function save() { await Store.set("db", App.db); App.S = null; App.coach = null; }
 function stats() { return App.S || (App.S = Core.stats(App.db, App.teams)); }
 function toast(m) { const t = document.createElement("div"); t.className = "toast"; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 
@@ -68,6 +68,65 @@ function noData() { return `<div class="box"><h2>No games yet</h2><p>Import a we
 
 // ---------- Pages ----------
 const Pages = {};
+// ---------- Favorites & coaching ----------
+function coachMap() { return App.coach || (App.coach = Core.coaching(App.db)); }
+function coachedIds() { return [...new Set(Object.values(coachMap()).map(c => c.id).filter(Boolean))]; }
+function favIds() { const f = App.db.favs || []; return [...new Set([...coachedIds(), ...f])].filter(id => App.teams[id]); }
+function isFav(id) { return favIds().includes(id); }
+async function toggleFav(id) {
+  if (coachedIds().includes(id)) { toast("Teams you've coached stay on your shortlist."); return; }
+  const f = App.db.favs = App.db.favs || []; const i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.push(id);
+  await save(); render(true);
+}
+function favBox(S, y) {
+  const ids = favIds(); if (!ids.length) return "";
+  const cm = coachMap();
+  return `<div class="box"><h2>Your teams</h2><table><tbody>${ids.map(id => { const r = y ? S.season(id, y) : null; const a = S.at[id];
+    return `<tr class="link" onclick="location.hash='#/team/${id}'"><td>${team(id)}${cm[y] && cm[y].id === id ? ' <span class="tag gold">Coaching</span>' : ""}</td><td class="n">${r ? rec(r.w, r.l, r.tie) : ""}</td><td class="n small muted">${r && r.weeksRanked && S.rankKeys[y] ? (() => { const k = S.rankKeys[y][S.rankKeys[y].length - 1]; const p = S.poll(y, k).find(x => x.t === id); return p ? "#" + p.r : ""; })() : ""}</td><td class="n small muted hide-sm">${a ? rec(a.w, a.l) + " all-time" : ""}</td></tr>`; }).join("")}</tbody></table>
+    <p class="tiny muted">Star a team on its page to add it here. Teams you've coached are added automatically.</p></div>`;
+}
+
+Pages.coach = () => {
+  const S = stats(); if (!S.games.length) return noData();
+  const cm = coachMap(); const ys = Object.keys(cm).map(Number).sort((a, b) => a - b);
+  const mine = ys.filter(y => cm[y].id);
+  const pend = ys.filter(y => !cm[y].id);
+  const note = `<p class="small muted">Your team is the first game on page 1 of each week's schedule. A team that's first in 4 or more games in a season is the one you coached that year.</p>`;
+  if (!mine.length) return `<div class="box"><h2>Coach</h2>${note}${pend.length ? `<p>Not enough weeks yet: ${pend.map(y => `${y} (${cm[y].n} week${cm[y].n === 1 ? "" : "s"} so far${cm[y].cand ? ", looks like " + esc(T(cm[y].cand).name) : ""})`).join(", ")}.</p>` : ""}</div>`;
+  const seasons = mine.map(y => ({ y, id: cm[y].id, r: S.season(cm[y].id, y) })).filter(x => x.r);
+  const games = seasons.flatMap(x => x.r.games.map(g => ({ g, id: x.id })));
+  const res = (g, id) => { const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as; return { us, th, r: us > th ? "w" : us < th ? "l" : "t", opp: g.a === id ? g.h : g.a, oppRank: g.a === id ? g.hr : g.ar }; };
+  const tot = { w: 0, l: 0, t: 0, pf: 0, pa: 0, po: [0, 0], bowl: [0, 0], conf: 0, natl: 0, rankedW: 0, rankedL: 0, wr: 0, top: 0 };
+  games.forEach(({ g, id }) => { const x = res(g, id); tot[x.r === "t" ? "t" : x.r]++; tot.pf += x.us; tot.pa += x.th; if (g.t === "po") tot.po[x.r === "w" ? 0 : 1]++; if (g.t === "bowl") tot.bowl[x.r === "w" ? 0 : 1]++; if (x.oppRank) { if (x.r === "w") tot.rankedW++; else if (x.r === "l") tot.rankedL++; } });
+  seasons.forEach(x => { if (x.r.confChamp) tot.conf++; if (x.r.champ) tot.natl++; tot.wr += x.r.weeksRanked || 0; tot.top += x.r.weeksTop || 0; });
+  // streaks across the whole career
+  let cur = 0, best = 0, bestEnd = null; games.forEach(({ g, id }) => { if (res(g, id).r === "w") { cur++; if (cur > best) { best = cur; bestEnd = g; } } else cur = 0; });
+  const opp = {}; games.forEach(({ g, id }) => { const x = res(g, id); const o = opp[x.opp] = opp[x.opp] || { id: x.opp, n: 0, w: 0, l: 0, t: 0, pf: 0, pa: 0 }; o.n++; o[x.r]++; o.pf += x.us; o.pa += x.th; });
+  const signature = games.map(({ g, id }) => ({ g, id, x: res(g, id) })).filter(o => o.x.r === "w" && o.x.oppRank).sort((a, b) => a.x.oppRank - b.x.oppRank).slice(0, 5);
+  const teamsUsed = [...new Set(seasons.map(x => x.id))];
+  return `<div class="box"><h2>Coach</h2>
+    <div class="tiles">
+      <div class="tile"><b>${rec(tot.w, tot.l, tot.t)}</b><span>career (${pct((tot.w + tot.t / 2) / Math.max(1, tot.w + tot.l + tot.t))})</span></div>
+      <div class="tile"><b>${seasons.length}</b><span>season${seasons.length === 1 ? "" : "s"} · ${teamsUsed.length} team${teamsUsed.length === 1 ? "" : "s"}</span></div>
+      <div class="tile"><b>${tot.natl}</b><span>national titles</span></div>
+      <div class="tile"><b>${tot.conf}</b><span>conference titles</span></div>
+      <div class="tile"><b>${rec(tot.po[0], tot.po[1])}</b><span>playoff record</span></div>
+      <div class="tile"><b>${rec(tot.bowl[0], tot.bowl[1])}</b><span>bowl record</span></div>
+      <div class="tile"><b>${rec(tot.rankedW, tot.rankedL)}</b><span>vs ranked teams</span></div>
+      <div class="tile"><b>${best}</b><span>longest win streak</span></div>
+      <div class="tile"><b>${tot.wr}</b><span>weeks ranked${tot.top ? " · " + tot.top + " at #1" : ""}</span></div>
+      <div class="tile"><b>${((tot.pf - tot.pa) / Math.max(1, games.length)).toFixed(1)}</b><span>avg margin</span></div>
+    </div>${pend.length ? `<p class="small muted">Still working out ${pend.join(", ")} (fewer than 4 weeks in).</p>` : ""}</div>
+  <div class="box"><h2>Seasons</h2><div class="scroll"><table><thead><tr><th>Year</th><th>Team</th><th class="n">W-L</th><th class="n">Conf</th><th class="n">Final</th><th class="n hide-sm">Rating</th><th>Postseason</th></tr></thead><tbody>
+    ${seasons.slice().reverse().map(({ y, id, r }) => `<tr class="link" onclick="location.hash='#/team/${id}?y=${y}'"><td>${y}</td><td>${team(id)}</td><td class="n">${rec(r.w, r.l, r.tie)}</td><td class="n">${rec(r.cw, r.cl)}</td><td class="n rk">${r.finalRank ? "#" + r.finalRank : ""}</td><td class="n hide-sm">${f1(r.rt)}</td><td class="small">${[r.confChamp ? "Conf champs" : "", postShort(r) === "Conf champs" ? "" : postShort(r)].filter(Boolean).join(" · ")}</td></tr>`).join("")}
+  </tbody></table></div></div>
+  ${signature.length ? `<div class="box"><h2>Signature wins</h2><table><tbody>${signature.map(o => `<tr><td class="n rk">#${o.x.oppRank}</td><td>${o.x.us}-${o.x.th} ${o.g.h === o.id || o.g.n ? "vs" : "@"} ${team(o.x.opp)}</td><td class="small muted">${o.g.y} ${esc(o.g.label)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+  <div class="box"><h2>Against every opponent</h2><div class="scroll"><table id="cop"><thead><tr><th data-k="name">Opponent</th><th data-k="n" class="n">G</th><th data-k="pct" class="n">W-L</th><th data-k="d" class="n">Pts</th></tr></thead><tbody>
+    ${Object.values(opp).sort((a, b) => b.n - a.n || (b.w - b.l) - (a.w - a.l)).map(o => `<tr data-name="${esc(T(o.id).name)}" data-n="${o.n}" data-pct="${(o.w + o.t / 2) / o.n + o.n / 1000}" data-d="${o.pf - o.pa}"><td>${team(o.id)}</td><td class="n">${o.n}</td><td class="n ${o.w > o.l ? "w" : o.l > o.w ? "l" : ""}">${rec(o.w, o.l, o.t)}</td><td class="n">${o.pf}-${o.pa}</td></tr>`).join("")}
+  </tbody></table></div></div>`;
+};
+Pages.coach.after = () => sortable("cop");
+
 
 Pages.home = () => {
   const S = stats(); if (!S.games.length) return noData() + teamsStatus();
@@ -79,7 +138,7 @@ Pages.home = () => {
   const blow = wk.slice().sort((a, b) => b.margin - a.margin)[0], hi = wk.slice().sort((a, b) => (b.as + b.hs) - (a.as + a.hs))[0];
   const unbeaten = Object.values(S.ts).filter(r => r.y === y && r.l === 0 && r.w >= 3).sort((a, b) => b.w - a.w || (b.rt || 0) - (a.rt || 0));
   const streaks = Object.values(App.teams).map(t => ({ t, s: S.streaks(t.id).current })).filter(x => x.s && x.s.r === "w" && x.s.n >= 5).sort((a, b) => b.s.n - a.s.n).slice(0, 8);
-  return `
+  return `${favBox(S, y)}
   <div class="box"><h2>${y} · ${esc(Core.weekLabel(u.ph, u.wk))}</h2>
     <div class="tiles">
       <div class="tile"><b>${wk.length}</b><span>games this week</span></div>
@@ -149,12 +208,12 @@ function postShort(r) {
 
 Pages.teams = (q) => {
   const S = stats(); const lv = q.get("lv") || "All"; const qs = (q.get("q") || "").toLowerCase();
-  const list = Object.values(App.teams).filter(t => (t.active || S.at[t.id]) && (lv === "All" || t.level === lv) && (!qs || (t.name + " " + t.code + " " + t.conf).toLowerCase().includes(qs)));
-  return `<div class="box"><h2>Teams</h2><div class="row"><input type="text" id="tq" placeholder="Search name, code, conference" value="${esc(qs)}" style="flex:1;min-width:180px">${segBtns("lv", [["All", "All"], ["FBS", "FBS"], ["FCS", "FCS"]], lv)}</div>
+  const favs = favIds(); const list = Object.values(App.teams).filter(t => (t.active || S.at[t.id]) && (lv === "All" || t.level === lv || (lv === "fav" && favs.includes(t.id))) && (!qs || (t.name + " " + t.code + " " + t.conf).toLowerCase().includes(qs)));
+  return `<div class="box"><h2>Teams</h2><div class="row"><input type="text" id="tq" placeholder="Search name, code, conference" value="${esc(qs)}" style="flex:1;min-width:180px">${segBtns("lv", [["All", "All"], ["fav", "★"], ["FBS", "FBS"], ["FCS", "FCS"]], lv)}</div>
   <div class="scroll"><table id="tt"><thead><tr><th data-k="name">Team</th><th data-k="conf" class="hide-sm">Conference</th><th data-k="lv">Lvl</th><th data-k="pct" class="n">All-time</th><th data-k="ct" class="n">Conf ★</th><th data-k="nt" class="n">Natl ★</th><th data-k="bw" class="n hide-sm">Bowls</th><th data-k="wr" class="n hide-sm">Wks ranked</th></tr></thead><tbody>
   ${list.map(t => { const a = S.at[t.id] || { w: 0, l: 0, pct: 0, confTitles: 0, champs: 0, bowlW: 0, bowlL: 0, weeksRanked: 0 };
     return `<tr class="link" onclick="location.hash='#/team/${t.id}'" data-name="${esc(t.name)}" data-conf="${esc(t.conf)}" data-lv="${t.level}" data-pct="${a.pct + a.w / 1e4}" data-ct="${a.confTitles}" data-nt="${a.champs}" data-bw="${a.bowlW}" data-wr="${a.weeksRanked}">
-    <td>${team(t.id)} <span class="code">${esc(t.code)}</span></td><td class="hide-sm small">${esc(t.conf)}</td><td class="small">${t.level}</td><td class="n">${rec(a.w, a.l)}</td><td class="n">${a.confTitles || ""}</td><td class="n">${a.champs || ""}</td><td class="n hide-sm">${a.bowlW + a.bowlL ? rec(a.bowlW, a.bowlL) : ""}</td><td class="n hide-sm">${a.weeksRanked || ""}</td></tr>`; }).join("")}
+    <td>${favs.includes(t.id) ? '<span class="rk">★</span> ' : ""}${team(t.id)} <span class="code">${esc(t.code)}</span></td><td class="hide-sm small">${esc(t.conf)}</td><td class="small">${t.level}</td><td class="n">${rec(a.w, a.l)}</td><td class="n">${a.confTitles || ""}</td><td class="n">${a.champs || ""}</td><td class="n hide-sm">${a.bowlW + a.bowlL ? rec(a.bowlW, a.bowlL) : ""}</td><td class="n hide-sm">${a.weeksRanked || ""}</td></tr>`; }).join("")}
   </tbody></table></div><p class="small muted">${list.length} teams</p></div>`;
 };
 Pages.teams.after = () => { bindSeg("#/teams"); sortable("tt"); const i = $("#tq"); let tm; i.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { const p = new URLSearchParams(location.hash.split("?")[1] || ""); p.set("q", i.value); history.replaceState(null, "", "#/teams?" + p); render(true); const j = $("#tq"); j.focus(); j.setSelectionRange(j.value.length, j.value.length); }, 250); }); };
@@ -175,8 +234,8 @@ Pages.team = (q, id) => {
   return `
   <div class="hero" style="background:linear-gradient(90deg,#${t.c1} 0 70%,#${t.c2} 70% 100%);border-color:#${t.c2}">
     <div class="swatch" style="background:#${t.c1};border-color:#${t.c2}"></div>
-    <div style="text-shadow:2px 2px 0 rgba(0,0,0,.55)"><div class="big">${esc(t.name)}</div><div>${esc(t.code)} · ${esc(t.conf)} · ${t.level}${t.active === false ? " · no longer in uniforms.xlsx" : ""}</div></div>
-    <div style="margin-left:auto"><a class="btn small" href="#/h2h?a=${id}">Compare</a></div>
+    <div style="text-shadow:2px 2px 0 rgba(0,0,0,.55)"><div class="big">${esc(t.name)}</div><div>${(() => { const ys = Object.entries(coachMap()).filter(([, c]) => c.id === id).map(([y]) => y); return ys.length ? `<span class="tag gold" style="margin:0 6px 0 0">Coached ${ys.join(", ")}</span>` : ""; })()}${esc(t.code)} · ${esc(t.conf)} · ${t.level}${t.active === false ? " · no longer in uniforms.xlsx" : ""}</div></div>
+    <div style="margin-left:auto;display:flex;gap:8px"><button class="btn small ${isFav(id) ? "gold" : ""}" id="favB" aria-pressed="${isFav(id)}">${isFav(id) ? "★ Favorite" : "☆ Favorite"}</button><a class="btn small" href="#/h2h?a=${id}">Compare</a></div>
   </div>
   ${a ? `<div class="tiles">
     <div class="tile"><b>${rec(a.w, a.l, a.tie)}</b><span>all-time (${pct(a.pct)})</span></div>
@@ -206,7 +265,7 @@ Pages.team = (q, id) => {
     ${(() => { const b = seasons.slice().sort((p, q2) => q2.pct - p.pct || q2.w - p.w)[0]; return b ? `<tr><td>Best season</td><td>${b.y}: ${rec(b.w, b.l)}${b.finalRank ? " · #" + b.finalRank : ""}</td></tr>` : ""; })()}
   </tbody></table></div>` : ""}`;
 };
-Pages.team.after = (q, id) => { bindParams("#/team/" + id); bindSeg("#/team/" + id); sortable("op"); };
+Pages.team.after = (q, id) => { const fb = $("#favB"); if (fb) fb.addEventListener("click", () => toggleFav(id)); bindParams("#/team/" + id); bindSeg("#/team/" + id); sortable("op"); };
 function gameLine(g, id) { const o = g.a === id ? g.h : g.a; const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as; return `${us}-${th} ${g.h === id || g.n ? "vs" : "@"} ${team(o)} <span class="muted small">${g.y} ${esc(g.label)}</span>`; }
 function streakSpan(gs) { if (!gs.length) return ""; const a = gs[0], b = gs[gs.length - 1]; return `<span class="muted small">(${a.y} ${esc(a.label)} – ${b.y} ${esc(b.label)})</span>`; }
 function pollChart(S, id, y) {
@@ -225,9 +284,9 @@ function pollChart(S, id, y) {
 }
 
 Pages.h2h = (q) => {
-  const S = stats(); const ids = Object.values(App.teams).filter(t => t.active || S.at[t.id]).sort((x, y) => x.name.localeCompare(y.name));
+  const S = stats(); const fv = favIds(); const ids = Object.values(App.teams).filter(t => t.active || S.at[t.id]).sort((x, y) => (fv.includes(y.id) - fv.includes(x.id)) || x.name.localeCompare(y.name));
   const a = q.get("a") || "", b = q.get("b") || "";
-  const opts = [["", "Pick a team"], ...ids.map(t => [t.id, t.name + " (" + t.code + ")"])];
+  const opts = [["", "Pick a team"], ...ids.map(t => [t.id, (fv.includes(t.id) ? "★ " : "") + t.name + " (" + t.code + ")"])];
   let body = "";
   if (a && b) {
     const r = S.h2h(a, b); const A = S.at[a] || {}, B = S.at[b] || {};
@@ -460,11 +519,11 @@ Pages.data.after = () => {
   }));
   $("#expB").addEventListener("click", () => { const blob = new Blob([JSON.stringify(App.db)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "rbc-league-backup-" + new Date().toISOString().slice(0, 10) + ".json"; document.body.appendChild(a); a.click(); a.remove(); });
   $("#impB").addEventListener("change", async e => { const f = e.target.files[0]; if (!f) return; try { const d = JSON.parse(await f.text()); if (!d.games || !d.reg) throw new Error("not a backup file"); if (!confirm(`Replace everything here with this backup (${d.games.length} games)?`)) return; App.db = d; await loadTeams(); toast("Backup restored"); render(); } catch (err) { alert("Couldn't restore: " + err.message); } });
-  $("#wipe").addEventListener("click", async () => { if (!confirm("Delete every game and poll?")) return; const reg = App.db.reg, nextId = App.db.nextId, sheet = App.db.sheet; App.db = Core.emptyDB(); Object.assign(App.db, { reg, nextId, sheet }); await save(); render(); });
+  $("#wipe").addEventListener("click", async () => { if (!confirm("Delete every game and poll?")) return; const reg = App.db.reg, nextId = App.db.nextId, sheet = App.db.sheet, favs = App.db.favs; App.db = Core.emptyDB(); Object.assign(App.db, { reg, nextId, sheet, favs }); await save(); render(); });
 };
 
 // ---------- Router ----------
-const NAV = [["#/", "Home"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/records", "Records"], ["#/h2h", "Compare"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
+const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/records", "Records"], ["#/h2h", "Compare"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
 function render(keepScroll) {
   const h = location.hash || "#/"; const [path, qs] = h.split("?"); const q = new URLSearchParams(qs || "");
   const parts = path.replace(/^#\/?/, "").split("/"); const name = parts[0] || "home"; const arg = parts[1];
