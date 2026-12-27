@@ -16,6 +16,7 @@
   const squash = s => norm(s).replace(/[^A-Z0-9]/g, "");
   const hex = v => { const s = (typeof v === "number" ? String(Math.round(v)).padStart(6, "0") : String(v || "")).replace(/[^0-9a-f]/gi, "").toUpperCase(); return s.length === 6 ? s : null; };
   const NEUTRAL = ["5B6B82", "C7CFDB"];
+  const SCREEN_CODES = { JK: "JYN", COR: "CORBAN" }; // Jadyn, Corban
 
   // ---------- Teams from uniforms.xlsx rows (array of objects keyed by header) ----------
   function teamsFromRows(rows) {
@@ -59,6 +60,8 @@
     const list = Object.values(teams);
     const byCode = {}, byName = {}, bySq = {};
     for (const t of list) if (t.active) { byCode[norm(t.code)] = t.id; byName[norm(t.name)] = t.id; bySq[squash(t.name)] = t.id; }
+    // Codes the game shows that differ from uniforms.xlsx (screen code -> file code).
+    for (const [scr, file] of Object.entries(SCREEN_CODES)) { const t = list.find(t => t.active && norm(t.code) === file); if (t && !byCode[scr]) byCode[scr] = t.id; }
     for (const r of db.reg) { for (const c of r.codes || [r.code]) if (!byCode[norm(c)]) byCode[norm(c)] = r.id; for (const n of r.names || [r.name]) if (!byName[norm(n)]) byName[norm(n)] = r.id; }
     const lev = (a, b) => { const m = a.length, n = b.length; if (Math.abs(m - n) > 2) return 9; const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; };
     return {
