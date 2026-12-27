@@ -114,7 +114,7 @@
     if (!year) warn("No year on these screenshots (rankings pages show it). Pick the year below.");
     // Pages
     const pages = {};
-    for (const p of weekScreens) { const t = p.kind === "schedule" ? "schedule" : "post"; pages[t] = pages[t] || { total: p.pages, seen: {} }; if (pages[t].seen[p.page]) p.dup = true; pages[t].seen[p.page] = p; pages[t].total = Math.max(pages[t].total, p.pages); }
+    for (const p of weekScreens) { const t = p.kind === "schedule" ? "schedule" : "post"; pages[t] = pages[t] || { total: p.pages, seen: {} }; if (pages[t].seen[p.page]) pages[t].seen[p.page].dup = true; pages[t].seen[p.page] = p; pages[t].total = Math.max(pages[t].total, p.pages); }
     const missing = [];
     for (const t in pages) for (let i = 1; i <= pages[t].total; i++) if (!pages[t].seen[i]) missing.push(i);
     if (missing.length) warn("Missing page" + (missing.length > 1 ? "s " : " ") + missing.join(", ") + " of " + Object.values(pages)[0].total + ".");
@@ -343,13 +343,31 @@
         db.games[idx] = rec; replaced++;
       } else { db.games.push(rec); added++; }
     }
+    // A team plays once a week: an older game this week involving any team in this import is out of date (a replayed week).
+    if (good.length && k != null && k < 200) { const inNew = new Set(good.flatMap(g => [g.a, g.h])); const ph = good[0].ph, wk = good[0].wk;
+      const before = db.games.length; db.games = db.games.filter(g => !(g.y === y && g.ph === ph && g.wk === wk && g.b !== id && (inNew.has(g.a) || inNew.has(g.h)))); dupes += before - db.games.length; }
     if (batch.ranks) { const rk = y + "|" + k; db.ranks[rk] = db.ranks[rk] || {}; for (const tab in batch.ranks) db.ranks[rk][tab] = batch.ranks[tab].map(r => ({ r: r.r, p: r.prev, t: r.t, w: r.w, l: r.l })).filter(r => r.t); db.ranks[rk].b = id; }
     if (Object.keys(batch.brackets || {}).length) db.brackets[y] = mergeBrackets(db.brackets[y], batch.brackets);
     // Snapshot each team's conference and level for this season.
     db.ts[y] = db.ts[y] || {}; for (const t of Object.values(teams)) if (t.active) db.ts[y][t.id] = { c: t.conf, l: t.level };
     db.games.sort((a, b) => a.y - b.y || key(a.ph, a.wk) - key(b.ph, b.wk));
     db.batches.push({ id, y, k, at: new Date().toISOString(), added, replaced, dupes, ranks: !!batch.ranks });
+    prune(db);
     return { id, added, replaced, dupes };
+  }
+  // Forget imports that no longer own any games or polls (fully replaced by a newer copy of the week).
+  function prune(db) { const own = new Set(db.games.map(g => g.b)); for (const rk in db.ranks) own.add(db.ranks[rk].b); db.batches = db.batches.filter(b => own.has(b.id)); }
+  // Clean up data saved before replays were handled: within a regular-season or conference week, a team that
+  // shows up in games from two imports keeps only the newest import's game.
+  function dedupe(db) {
+    const order = {}; db.batches.forEach((b, i) => order[b.id] = i);
+    const wk = {}; db.games.forEach(g => { if (g.ph === "P") return; (wk[g.y + "|" + g.ph + g.wk] = wk[g.y + "|" + g.ph + g.wk] || []).push(g); });
+    const drop = new Set();
+    for (const list of Object.values(wk)) { const bs = [...new Set(list.map(g => g.b))]; if (bs.length < 2) continue;
+      const newest = {}; list.forEach(g => [g.a, g.h].forEach(t => { if (newest[t] == null || (order[g.b] ?? -1) > newest[t]) newest[t] = order[g.b] ?? -1; }));
+      list.forEach(g => { if ((order[g.b] ?? -1) < Math.max(newest[g.a], newest[g.h])) drop.add(g); }); }
+    if (drop.size) db.games = db.games.filter(g => !drop.has(g));
+    prune(db); return drop.size;
   }
   function removeBatch(db, id) {
     db.games = db.games.filter(g => g.b !== id);
@@ -456,5 +474,5 @@
     return S;
   }
 
-  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, coaching, commit, removeBatch, stats, titleCase, NEUTRAL };
+  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, coaching, commit, dedupe, removeBatch, stats, titleCase, NEUTRAL };
 });
