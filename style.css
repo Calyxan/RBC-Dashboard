@@ -78,3 +78,5 @@ td.error{color:var(--err)} td.warn{color:var(--warn)}
 .fix .fl{display:flex;gap:8px;align-items:center;margin-top:6px}
 .fix .fl>span{width:38px;flex:none}
 .fix select.pick{flex:1;max-width:none;min-width:0}
+.rkslot{display:inline-block;width:3.2em;flex:none;text-align:right;padding-right:6px}
+.game .lt{display:flex;align-items:center;min-width:0}

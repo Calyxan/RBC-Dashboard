@@ -53,7 +53,7 @@ function sortable(tableId) {
 }
 function gameCard(g, focus) {
   const aw = g.w === g.a, hw = g.w === g.h;
-  const line = (id, sc, win, rk) => `<div class="ln ${win ? "win" : ""}"><span>${rk ? `<span class="rk">${rk}</span> ` : ""}${team(id)}</span><span class="num">${sc}</span></div>`;
+  const line = (id, sc, win, rk) => `<div class="ln ${win ? "win" : ""}"><span class="lt"><span class="rk rkslot">${rk ? "#" + rk : ""}</span>${team(id)}</span><span class="num">${sc}</span></div>`;
   const up = isUpset(g);
   return `<div class="game" onclick="location.hash='#/h2h?a=${g.a}&b=${g.h}'">${line(g.a, g.as, aw, g.ar)}${line(g.h, g.hs, hw, g.hr)}<div class="meta">${esc(g.label)}${g.n ? " · neutral" : ""}${g.lo ? " · " + esc(g.lo) : ""}${up ? ' · <span class="tag gold">Upset</span>' : ""}${g.cross ? ' <span class="tag">FBS v FCS</span>' : ""}</div></div>`;
 }
