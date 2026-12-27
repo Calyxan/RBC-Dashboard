@@ -38,7 +38,7 @@ td{padding:6px;border-bottom:1px solid var(--bg3);vertical-align:middle}
 tr.link{cursor:pointer} tr.link:hover td{background:var(--bg2)}
 tr.hl td{background:rgba(181,158,101,.18)}
 .team{display:inline-flex;align-items:center;gap:7px;text-decoration:none;white-space:nowrap}
-.chip{width:14px;height:14px;flex:none;border:3px solid;display:inline-block}
+.badge{width:20px;height:20px;flex:none;display:inline-block;vertical-align:middle}
 .code{font:11px var(--px);color:var(--muted)}
 .rk{font:11px var(--px);color:var(--gold2)}
 .w{color:var(--win)} .l{color:var(--loss)}
@@ -52,7 +52,7 @@ tr.hl td{background:rgba(181,158,101,.18)}
 .game .meta{font-size:11px;color:var(--muted);margin-top:3px}
 .hero{padding:16px;border:3px solid var(--line);margin:14px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .hero .big{font:24px var(--px);letter-spacing:1px}
-.swatch{width:46px;height:46px;border:6px solid}
+.swatch{width:64px;height:64px;flex:none}.swatch .badge{width:64px;height:64px;filter:drop-shadow(2px 2px 0 rgba(0,0,0,.35))}
 .issues li{margin:4px 0}
 .issues .error{color:var(--err)} .issues .warn{color:var(--warn)}
 input[type=text],input[type=number],select,input[list]{background:var(--bg2);color:#fff;border:2px solid var(--bg3);padding:6px 8px;border-radius:0;min-width:0;-webkit-appearance:none;appearance:none;opacity:1;-webkit-text-fill-color:#fff}

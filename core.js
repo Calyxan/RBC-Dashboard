@@ -31,7 +31,9 @@
       const p1 = hex(r["Palette 1"]), p2 = hex(r["Palette 2"]), p3 = hex(r["Palette 3"]);
       if (unset && p1) { c1 = p1; c2 = p2 && p2 !== p1 ? p2 : (p3 && p3 !== p1 ? p3 : null); src = "palette"; }
       if (!c2 || c2 === c1) { if (unset && !p1) { c1 = NEUTRAL[0]; c2 = NEUTRAL[1]; src = "neutral"; } else c2 = c1 === "FFFFFF" ? "1F2937" : "FFFFFF"; }
-      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, colorsSet: src !== "neutral", colorSrc: src });
+      // Third color (badge ring): Palette 3 for palette teams; first other home color (helmet, pants, stripe) for uniform teams.
+      const c3 = src === "palette" ? p3 : src === "uniform" ? [hex(r["Home Helmet"]), pan, hex(r["Home Stripe"])].find(c => c && c !== c1 && c !== c2) || null : null;
+      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, c3, colorsSet: src !== "neutral", colorSrc: src });
     }
     return out;
   }

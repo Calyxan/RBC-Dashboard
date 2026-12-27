@@ -34,7 +34,22 @@ async function loadTeams() {
 
 // ---------- Small render helpers ----------
 const T = id => stats().T(id);
-const chip = t => `<span class="chip" style="background:#${t.c1};border-color:#${t.c2}"></span>`;
+// Team badge: a coin in the main color, ringed in the third, with the team's first letter in the game's own font.
+const Badge = (() => {
+  const lum = h => { const c = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+  const con = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+  const pick = (bg, list, min) => { for (const c of list) if (c && con(c, bg) >= min) return c; return con("FFFFFF", bg) >= con("111111", bg) ? "FFFFFF" : "111111"; };
+  const glyphs = {};
+  const glyph = ch => glyphs[ch] || (glyphs[ch] = (() => { const src = ((self.RBFONT || {})[ch] || (self.RBFONT || {}).O || [[]])[0]; let a = src.findIndex(x => x.includes("#")), b = src.length - 1; if (a < 0) return []; while (b > a && !src[b].includes("#")) b--; b = Math.max(b, a + 6); const rows = src.slice(a, b + 1); let l = 99, r = 0; rows.forEach(x => { const i = x.indexOf("#"), j = x.lastIndexOf("#"); if (i >= 0) { l = Math.min(l, i); r = Math.max(r, j); } }); return rows.map(x => x.slice(l, r + 1)); })());
+  const S = 3.2; // one size for every letter; the widest (M, 7x7) keeps 3 units clear of the ring
+  const cache = {};
+  return t => { const k = t.name + t.c1 + t.c2 + t.c3; if (cache[k]) return cache[k];
+    const ring = pick(t.c1, [t.c3, t.c2], 1.5), ink = pick(t.c1, [t.c2, t.c3], 2.6);
+    const ch = ((t.name || "").match(/[A-Za-z0-9]/) || ["O"])[0].toUpperCase(); const g = glyph(ch); const w = (g[0] || "").length * S, ox = 24 - w / 2, oy = 24 - 7 * S / 2;
+    let px = ""; g.forEach((row, y) => [...row].forEach((v, x) => { if (v === "#") px += `<rect x="${(ox + x * S).toFixed(2)}" y="${(oy + y * S).toFixed(2)}" width="${S}" height="${S}"/>`; }));
+    return cache[k] = `<svg class="badge" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21.5" fill="#${t.c1}" stroke="#${ring}" stroke-width="5"/><g fill="#${ink}" shape-rendering="crispEdges">${px}</g></svg>`; };
+})();
+const chip = t => Badge(t);
 function team(id, opts) {
   opts = opts || {}; const t = T(id);
   return `<a class="team" href="#/team/${esc(id)}">${chip(t)}<span>${esc(opts.code ? t.code : t.name)}</span>${opts.rank ? ` <span class="rk">#${opts.rank}</span>` : ""}</a>`;
@@ -233,7 +248,7 @@ Pages.team = (q, id) => {
   const most = games.map(g => ({ g, s: res(g).us })).sort((p, q2) => q2.s - p.s)[0];
   return `
   <div class="hero" style="background:linear-gradient(90deg,#${t.c1} 0 70%,#${t.c2} 70% 100%);border-color:#${t.c2}">
-    <div class="swatch" style="background:#${t.c1};border-color:#${t.c2}"></div>
+    <div class="swatch">${Badge(t)}</div>
     <div style="text-shadow:2px 2px 0 rgba(0,0,0,.55)"><div class="big">${esc(t.name)}</div><div>${(() => { const ys = Object.entries(coachMap()).filter(([, c]) => c.id === id).map(([y]) => y); return ys.length ? `<span class="tag gold" style="margin:0 6px 0 0">Coached ${ys.join(", ")}</span>` : ""; })()}${esc(t.code)} · ${esc(t.conf)} · ${t.level}${t.active === false ? " · no longer in uniforms.xlsx" : ""}</div></div>
     <div style="margin-left:auto;display:flex;gap:8px"><button class="btn small ${isFav(id) ? "gold" : ""}" id="favB" aria-pressed="${isFav(id)}">${isFav(id) ? "★ Favorite" : "☆ Favorite"}</button><a class="btn small" href="#/h2h?a=${id}">Compare</a></div>
   </div>
