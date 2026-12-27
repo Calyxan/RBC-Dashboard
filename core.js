@@ -26,9 +26,12 @@
       if (!name || !code) continue;
       const jer = hex(r["Home Jersey"]), sle = hex(r["Home Sleeve"]), pan = hex(r["Home Pants"]);
       const unset = !jer || (jer === "FFFFFF" && (sle || "FFFFFF") === "FFFFFF" && (pan || "FFFFFF") === "FFFFFF");
-      let c1 = jer, c2 = sle && sle !== jer ? sle : pan;
-      if (unset || !c2) { c1 = unset ? NEUTRAL[0] : c1; c2 = unset ? NEUTRAL[1] : (c1 === "FFFFFF" ? "1F2937" : "FFFFFF"); }
-      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, colorsSet: !unset });
+      let c1 = jer, c2 = sle && sle !== jer ? sle : pan, src = "uniform";
+      // No home uniform yet: use the team's palette (1 = primary, 2 = secondary, or 3 if 2 matches 1), else neutral.
+      const p1 = hex(r["Palette 1"]), p2 = hex(r["Palette 2"]), p3 = hex(r["Palette 3"]);
+      if (unset && p1) { c1 = p1; c2 = p2 && p2 !== p1 ? p2 : (p3 && p3 !== p1 ? p3 : null); src = "palette"; }
+      if (!c2 || c2 === c1) { if (unset && !p1) { c1 = NEUTRAL[0]; c2 = NEUTRAL[1]; src = "neutral"; } else c2 = c1 === "FFFFFF" ? "1F2937" : "FFFFFF"; }
+      out.push({ name, code, conf: String(r["Conference"] || "").trim() || "Independent", level: /FCS/i.test(r["Level"]) ? "FCS" : "FBS", c1, c2, colorsSet: src !== "neutral", colorSrc: src });
     }
     return out;
   }

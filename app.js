@@ -542,7 +542,7 @@ function bindReview() {
 Pages.data = () => {
   const r = App.teamReport || {}; const orph = App.db.reg.filter(x => !App.teams[x.id] || !App.teams[x.id].active);
   const actives = Object.values(App.teams).filter(t => t.active).sort((a, b) => a.name.localeCompare(b.name));
-  return `<div class="box"><h2>Teams file</h2><p class="small">${esc(App.sheetStatus)} ${actives.length} active teams, ${actives.filter(t => t.colorsSet).length} with uniform colors.</p>
+  return `<div class="box"><h2>Teams file</h2><p class="small">${esc(App.sheetStatus)} ${actives.length} active teams, ${actives.filter(t => t.colorSrc === "uniform").length} with uniform colors, ${actives.filter(t => t.colorSrc === "palette").length} using palette colors, ${actives.filter(t => t.colorSrc === "neutral").length} neutral.</p>
     ${r.added && r.added.length && App.db.games.length ? `<p class="small">New this load: ${esc(r.added.join(", "))}</p>` : ""}${r.renamed && r.renamed.length ? `<p class="small">Renamed: ${esc(r.renamed.join(", "))}</p>` : ""}${r.recoded && r.recoded.length ? `<p class="small">New codes: ${esc(r.recoded.join(", "))}</p>` : ""}
     <button class="btn small" id="reloadT">Reload uniforms.xlsx</button>
     ${orph.length ? `<h3>Teams missing from uniforms.xlsx</h3><p class="small muted">If one of these is a current team whose name and code both changed, link it so its history follows.</p><table><tbody>${orph.map(o => `<tr><td>${esc(o.name)} <span class="code">${esc(o.code)}</span></td><td>${sel("link-" + o.id, [["", "Link to…"], ...actives.map(t => [t.id, t.name + " (" + t.code + ")"])], "")}</td></tr>`).join("")}</tbody></table>` : ""}</div>
