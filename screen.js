@@ -63,7 +63,7 @@
       const br = bracket(words, u);
       // A page with no games and no bracket matchups wasn't understood: say so instead of skipping it quietly.
       if (!br.pairs.length && !br.games.length) return { ...base, kind: "unknown", phase: "P", week: +m[1], page: +m[2], pages: +m[3], error: `Couldn't read ${header}. Send this screenshot to Claude to fix the reader` };
-      return { ...base, kind: "bracket", phase: "P", week: +m[1], page: +m[2], pages: +m[3], ...br };
+      return { ...base, kind: "bracket", phase: "P", week: +m[1], page: +m[2], pages: +m[3], ...br, mid: Math.round((p.x0 + p.x1) / 2), pw: p.x1 - p.x0 };
     }
     if ((m = header.match(/(\d{4}).*OVR/))) return { ...base, kind: "rankings", year: +m[1], tab: rankTab(img, p), ranks: rankRows(rows, p, u) };
     // Header unreadable (a notification banner over it, say): fall back on the file name to know what the page is.
@@ -72,7 +72,7 @@
       if (hint.rank) return { ...fb, kind: "rankings", year: hint.y, tab: rankTab(img, p), ranks: rankRows(rows, p, u) };
       if (hint.ph === "R") { const gs = scheduleGames(rows, p, u); if (gs.some(g => !g.bad)) return { ...fb, kind: "schedule", games: gs }; }
       else { const tg = titledGames(rows, u); if (tg.length) return { ...fb, kind: "titled", games: tg };
-        if (hint.ph === "P") { const br = bracket(words, u); if (br.pairs.length || br.games.length) return { ...fb, kind: "bracket", ...br }; } }
+        if (hint.ph === "P") { const br = bracket(words, u); if (br.pairs.length || br.games.length) return { ...fb, kind: "bracket", ...br, mid: Math.round((p.x0 + p.x1) / 2), pw: p.x1 - p.x0 }; } }
       return { ...base, kind: "unknown", phase: hint.ph, week: hint.wk, page: hint.page, error: "Couldn't read this screen (the header is covered or blurry)" };
     }
     return { ...base, kind: "unknown", error: "Unrecognized screen header: " + header };
@@ -144,7 +144,9 @@
     const pairs = []; const rest = slots.slice().sort((a, b) => a.cx - b.cx || a.base - b.base);
     const taken = new Set();
     for (const s of rest) { if (taken.has(s)) continue; const t = rest.find(o => o !== s && !taken.has(o) && Math.abs(o.cx - s.cx) < 4 * u && o.base > s.base && o.base - s.base < 24 * u); if (t) { taken.add(s); taken.add(t); const lab = labels.filter(l => Math.abs(l.cx - s.cx) < 10 * u && l.base < s.base && s.base - l.base < 18 * u).sort((a, b) => b.base - a.base)[0]; pairs.push({ top: s.code, bottom: t.code, label: lab ? lab.text : null }); } }
-    return { games, pairs, labels: labels.map(l => l.text) };
+    // Every word that isn't a score, with its position, so the app can rebuild the bracket's shape later.
+    const boxes = words.filter(w => !isNum(w.text) && !/^[?▲▼]+$/.test(w.text)).map(w => ({ t: w.text, cx: Math.round(w.cx), cy: Math.round(w.base) }));
+    return { games, pairs, labels: labels.map(l => l.text), boxes };
   }
   return { panel, parse, nameInfo };
 });

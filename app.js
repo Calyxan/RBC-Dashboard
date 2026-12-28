@@ -413,21 +413,41 @@ Pages.polls.after = () => { bindParams("#/polls"); bindSeg("#/polls"); };
 
 Pages.post = (q) => {
   const S = stats(); if (!S.games.length) return noData();
-  const yrs = [...new Set(S.games.filter(g => g.post).map(g => g.y))].sort((a, b) => b - a);
-  if (!yrs.length) return `<div class="empty">No postseason games yet.</div>` + champsBox(S);
+  const yrs = [...new Set([...S.games.filter(g => g.post).map(g => g.y), ...S.years])].sort((a, b) => b - a);
   const y = +(q.get("y") || yrs[0]); const gs = S.games.filter(g => g.y === y && g.post);
+  let view = q.get("v"); if (!view) { try { view = localStorage.getItem("postView") || "list"; } catch (e) { view = "list"; } }
+  const blv = q.get("lv") || "FBS";
   const conf = gs.filter(g => g.t === "conf"); const bowls = gs.filter(g => g.t === "bowl");
   const po = lv => gs.filter(g => g.t === "po" && (g.lv || S.levelOf(y, g.a)) === lv);
   const rounds = lv => { const by = {}; po(lv).forEach(g => (by[g.round || "Playoff"] = by[g.round || "Playoff"] || []).push(g)); return Object.entries(by).sort((a, b) => (a[1][0].ri || 0) - (b[1][0].ri || 0)); };
   const champ = lv => S.champs[y] && S.champs[y][lv];
-  return `<div class="box"><h2>Postseason</h2><div class="row">${sel("y", yrs.map(x => [x, x]), y)}</div>
-    <div class="tiles" style="margin-top:10px">${["FBS", "FCS"].map(lv => `<div class="tile"><span>${lv} champion</span><b style="font-size:15px">${champ(lv) ? team(champ(lv).t) : "—"}</b></div>`).join("")}</div></div>
+  const BR = { FBS: S.bracket(y, "FBS"), FCS: S.bracket(y, "FCS") };
+  const afterLbl = t => t && t.after != null ? Core.weekLabel(Core.unkey(t.after).ph, Core.unkey(t.after).wk) : "";
+  const head = `<div class="box"><h2>Postseason</h2><div class="row">${sel("y", yrs.map(x => [x, x]), y)}${segBtns("v", [["list", "List"], ["bracket", "Bracket"]], view)}${view === "bracket" ? segBtns("lv", [["FBS", "FBS"], ["FCS", "FCS"]], blv) : ""}</div>
+    <div class="tiles" style="margin-top:10px">${["FBS", "FCS"].map(lv => `<div class="tile"><span>${lv} champion</span><b style="font-size:15px">${champ(lv) ? team(champ(lv).t) : "—"}</b></div>`).join("")}</div></div>`;
+  const slotLine = (n, i, t) => { const sl = n.slots[i]; const won = n.winner && n.winner === sl.id; const seed = t.mode === "projected" && sl.id ? t.seeds[sl.id] : null;
+    return `<div class="bk-t ${won ? "win" : n.winner ? "lose" : ""}">${sl.id ? `<span class="lt"><span class="rk rkslot sm">${seed ? "#" + seed : ""}</span>${team(sl.id, { code: true })}</span>` : `<span class="muted small">${n.children.length && !sl.id ? (t.mode === "projected" && n.children.length === 1 ? "Winner" : "TBD") : "TBD"}</span>`}<span class="num">${sl.score ?? ""}</span></div>`; };
+  const nodeCard = (n, t) => `<div class="bk-m ${n.game ? "done" : n.slots.every(x => x.id) ? "next" : ""}">${n.label ? `<div class="bk-l">${esc(n.label)}</div>` : ""}${slotLine(n, 0, t)}${slotLine(n, 1, t)}${!n.game && n.slots.every(x => x.id) ? `<div class="bk-s">${t.mode === "projected" ? "Projected" : "Up next"}</div>` : ""}</div>`;
+  const bracketHtml = (t, lv) => {
+    if (!t) return `<div class="empty">${lv === "FCS" ? "No FCS bracket yet. A projection needs the Minor ranking pages (top 24)." : "No bracket yet. A projection needs this season's ranking pages."}</div>`;
+    const H = Math.max(...t.rounds.map(r => r.nodes.length)) * 92;
+    return `${t.mode === "projected" ? `<p class="small muted">Projected from the game's poll after ${esc(afterLbl(t))}: the top ${lv === "FCS" ? 24 : 12}, with the top ${lv === "FCS" ? 8 : 4} getting byes. The real field can differ (conference champions get automatic spots).</p>` : ""}
+      <div class="scroll"><div class="bk">${t.rounds.map(r => `<div class="bk-col"><div class="bk-h">${esc(r.name)}</div><div class="bk-list" style="height:${H}px">${r.nodes.map(n => nodeCard(n, t)).join("")}</div></div>`).join("")}
+      <div class="bk-col"><div class="bk-h">Champion</div><div class="bk-list" style="height:${H}px"><div class="bk-m champ">${t.champion ? team(t.champion) : `<span class="muted small">TBD</span>`}</div></div></div></div></div>`;
+  };
+  if (view === "bracket") return head + `<div class="box"><h2>${blv} ${BR[blv] && BR[blv].mode === "projected" ? "projected bracket" : "playoff"}</h2>${bracketHtml(BR[blv], blv)}</div>` + champsBox(S);
+  // List view: what's next (matchups decided but not played), or the projection before the postseason starts.
+  const upNext = ["FBS", "FCS"].map(lv => { const t = BR[lv]; if (!t || t.mode !== "actual" || !t.upNext.length) return ""; return `<h3>${lv}</h3><div class="games">${t.upNext.map(n => `<div class="game"><div class="ln"><span>${team(n.slots[0].id)}</span><span class="muted small">vs</span></div><div class="ln"><span>${team(n.slots[1].id)}</span><span></span></div><div class="meta">${esc(n.round)}${n.label ? " · " + esc(n.label) : ""}</div></div>`).join("")}</div>`; }).join("");
+  const proj = ["FBS", "FCS"].map(lv => { const t = BR[lv]; if (!t || t.mode !== "projected") return ""; const r1 = t.rounds[0].nodes, byes = t.rounds[1] ? t.rounds[1].nodes.map(n => n.slots[0].id).filter(Boolean) : [];
+    return `<h3>${lv} (after ${esc(afterLbl(t))})</h3><p class="small"><b>Byes:</b> ${byes.map(id => `<span class="rk">#${t.seeds[id]}</span> ${team(id)}`).join(" · ")}</p><div class="games">${r1.map(n => `<div class="game"><div class="ln"><span class="lt"><span class="rk rkslot">#${t.seeds[n.slots[0].id]}</span>${team(n.slots[0].id)}</span><span class="muted small">home</span></div><div class="ln"><span class="lt"><span class="rk rkslot">#${t.seeds[n.slots[1].id]}</span>${team(n.slots[1].id)}</span><span></span></div><div class="meta">First round (projected)</div></div>`).join("")}</div>`; }).join("");
+  return head + (upNext ? `<div class="box"><h2>Up next</h2>${upNext}</div>` : "") + (proj ? `<div class="box"><h2>Projected playoff</h2><p class="small muted">From the game's latest poll: the top ${12} FBS and top 24 FCS teams, top seeds on a bye. The real field can differ (conference champions get automatic spots).</p>${proj}</div>` : "") + `
   ${["FBS", "FCS"].map(lv => po(lv).length ? `<div class="box"><h2>${lv} playoff</h2>${rounds(lv).map(([r, list]) => `<h3>${esc(r)}</h3><div class="games">${list.map(g => gameCard(g)).join("")}</div>`).join("")}</div>` : "").join("")}
   ${conf.length ? `<div class="box"><h2>Conference championships</h2><div class="games">${conf.map(g => gameCard(g)).join("")}</div></div>` : ""}
   ${bowls.length ? `<div class="box"><h2>Bowls</h2><div class="games">${bowls.map(g => gameCard(g)).join("")}</div></div>` : ""}
+  ${!gs.length && !proj ? `<div class="empty">No postseason games for ${y} yet.</div>` : ""}
   ${champsBox(S)}`;
 };
-Pages.post.after = () => bindParams("#/post");
+Pages.post.after = (q) => { bindParams("#/post"); bindSeg("#/post"); const v = q.get("v"); if (v) { try { localStorage.setItem("postView", v); } catch (e) {} } };
 
 Pages.records = (q) => {
   const S = stats(); if (!S.games.length) return noData();

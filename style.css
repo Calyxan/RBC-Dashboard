@@ -91,3 +91,14 @@ details.box.favs>summary{list-style:none;cursor:pointer}details.box.favs>summary
 details.box.favs>summary>h2{position:absolute;top:-13px;left:50%;transform:translateX(-50%);margin:0;background:var(--bg);padding:0 10px;font:16px var(--px);letter-spacing:1px;white-space:nowrap}
 details.box.favs>summary>h2::after{content:" ▾";color:var(--gold2)}details.box.favs:not([open])>summary>h2::after{content:" ▸"}
 details.box.favs:not([open]){padding:6px}details.box.favs .code{text-decoration:none}
+.bk{display:flex;gap:10px;min-width:max-content;padding:4px 2px 8px}
+.bk-col{display:flex;flex-direction:column;width:150px}
+.bk-h{font:11px var(--px);color:var(--gold2);text-align:center;margin-bottom:6px;white-space:nowrap}
+.bk-list{display:flex;flex-direction:column;justify-content:space-around;gap:6px}
+.bk-m{border:2px solid var(--bg3);background:var(--bg2);padding:4px 6px;font-size:13px}
+.bk-m.next{border-color:var(--gold2)}.bk-m.champ{border-color:var(--gold);text-align:center;padding:10px 6px}
+.bk-t{display:flex;justify-content:space-between;align-items:center;gap:4px;min-height:24px}
+.bk-t.win{font-weight:700}.bk-t.lose{opacity:.6}
+.bk-l{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bk-s{font:9px var(--px);color:var(--gold2);margin-top:2px}
+.rkslot.sm{width:2.4em;font-size:10px}

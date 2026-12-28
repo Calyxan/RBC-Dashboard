@@ -176,6 +176,15 @@
       }
     }
     for (const l in brackets) { brackets[l].teams = [...new Set(brackets[l].teams)]; brackets[l].r1 = [...new Set(brackets[l].r1)]; }
+    // Bracket shape: each bracket page's boxes with positions, codes resolved to team ids ("-" = empty slot).
+    for (const p of weekScreens.filter(p => p.kind === "bracket" && p.boxes)) {
+      const items = p.boxes.map(b => ({ t: b.t, id: b.t === "-" ? null : R.code(b.t), cx: b.cx, cy: b.cy }));
+      const lv = {}; items.forEach(i => { if (i.id && teams[i.id]) lv[teams[i.id].level] = (lv[teams[i.id].level] || 0) + 1; });
+      const l = Object.entries(lv).sort((a, b) => b[1] - a[1])[0]; if (!l) continue;
+      const br = brackets[l[0]] = brackets[l[0]] || { r1: [], teams: [], labels: {} };
+      const lay = br.layout = br.layout || { wk: p.week, pages: [] };
+      lay.pages.push({ page: p.page, mid: p.mid, pw: p.pw, items }); lay.pages.sort((a, b) => a.page - b.page);
+    }
     // Postseason classification needs the year's bracket (this upload plus anything saved).
     const yb = mergeBrackets((db.brackets || {})[year] || {}, brackets);
     const inBracket = id => Object.keys(yb).find(l => yb[l].teams.includes(id));
@@ -372,7 +381,7 @@
     return out;
   }
   function titleCase(s) { return String(s || "").toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Sec|Acc|Aac|Mac|Fbs|Fcs|Asun|Ccg)\b/g, m => m.toUpperCase()); }
-  function mergeBrackets(a, b) { const out = JSON.parse(JSON.stringify(a || {})); for (const l in b) { const o = out[l] = out[l] || { r1: [], teams: [], labels: {} }; o.teams = [...new Set([...o.teams, ...b[l].teams])]; o.r1 = [...new Set([...o.r1, ...b[l].r1])]; Object.assign(o.labels, b[l].labels); } return out; }
+  function mergeBrackets(a, b) { const out = JSON.parse(JSON.stringify(a || {})); for (const l in b) { const o = out[l] = out[l] || { r1: [], teams: [], labels: {} }; o.teams = [...new Set([...o.teams, ...b[l].teams])]; o.r1 = [...new Set([...o.r1, ...b[l].r1])]; Object.assign(o.labels, b[l].labels); if (b[l].layout && (!o.layout || b[l].layout.wk >= o.layout.wk)) o.layout = b[l].layout; } return out; }
   function seedRanks(db, year, k, batchRanks) {
     const ks = Object.keys(db.ranks).filter(x => x.startsWith(year + "|")).map(x => +x.split("|")[1]).filter(x => x < k).sort((a, b) => b - a);
     const src = ks.length && db.ranks[year + "|" + ks[0]].major ? db.ranks[year + "|" + ks[0]].major : (batchRanks && batchRanks.major) || [];
@@ -511,6 +520,64 @@
       }
     }
     G.forEach(g => { g.label = g.t === "reg" ? weekLabel(g.ph, g.wk, true) : g.t === "conf" ? "Conf. title" : g.t === "po" ? (g.round || "Playoff") : g.t === "bowl" ? (g.ti || "Bowl") : weekLabel(g.ph, g.wk, true); g.post = g.t !== "reg"; });
+    // ---- Brackets: the real one rebuilt from the bracket pages' layout, or a projection from the poll ----
+    const RNb = { FBS: ["First round", "Quarterfinal", "Semifinal", "Final"], FCS: ["First round", "Second round", "Quarterfinal", "Semifinal", "Final"] };
+    function nodeWinner(n) { return n.winner || null; }
+    function finishTree(roots, lv, y, mode) {
+      const pg = {}; G.filter(g => g.y === y && g.ph === "P").forEach(g => { pg[[g.a, g.h].sort().join("|")] = g; });
+      const depth = n => n.children.length ? 1 + Math.max(...n.children.map(depth)) : 0;
+      const fill = n => {
+        n.children.forEach(fill);
+        // Empty slots take the winners of the games that feed them, in order.
+        const fromKids = n.children.map(nodeWinner);
+        if (n.children.length === 1) { const w = fromKids[0]; if (w && !n.slots.some(x => x.id === w)) { const i = n.slots.findIndex(x => !x.id); if (i >= 0) n.slots[i].id = w; } }
+        else if (n.children.length === 2) n.children.forEach((c, i) => { if (!n.slots[i].id && fromKids[i] && !n.slots.some(x => x.id === fromKids[i])) n.slots[i].id = fromKids[i]; });
+        const [a, b] = n.slots; if (a.id && b.id && mode === "actual") { const g = pg[[a.id, b.id].sort().join("|")]; if (g) { n.game = g; a.score = g.a === a.id ? g.as : g.hs; b.score = g.a === b.id ? g.as : g.hs; n.winner = a.score > b.score ? a.id : b.score > a.score ? b.id : null; if (g.ti) n.label = g.ti; } }
+      };
+      roots.forEach(fill);
+      const D = Math.max(...roots.map(depth)); const names = RNb[lv]; const rounds = [];
+      const walk = (n, d) => { const ri = D - d; (rounds[ri] = rounds[ri] || []).push(n); n.round = names[Math.max(0, names.length - 1 - d)]; n.children.forEach(c => walk(c, d + 1)); };
+      roots.forEach(r => walk(r, 0));
+      // Column order follows the tree (children before parents read top to bottom).
+      const order = []; const leafOrder = n => { if (!n.children.length) order.push(n); n.children.forEach(leafOrder); }; roots.forEach(leafOrder);
+      const out = rounds.map((list, i) => ({ name: names[Math.max(0, names.length - 1 - (D - i))], nodes: list }));
+      const root = roots.length === 1 ? roots[0] : null;
+      const all = rounds.flat(); const upNext = all.filter(n => n.slots.every(x => x.id) && !n.game);
+      return { mode, rounds: out, champion: root && root.winner, root, upNext };
+    }
+    const slot = id => ({ id: id || null, score: null });
+    const mk = (a, b, children) => ({ slots: [slot(a), slot(b)], children: children || [], label: null });
+    function fromLayout(lay, lv, y) {
+      const pageRoots = [];
+      for (const pgx of lay.pages) {
+        const W = pgx.pw || 2000, mid = pgx.mid;
+        const boxes = pgx.items.filter(i => i.t === "-" || i.id); const words = pgx.items.filter(i => i.t !== "-" && !i.id);
+        // Columns: boxes grouped by x.
+        const cols = []; boxes.slice().sort((a, b) => a.cx - b.cx).forEach(b => { const c = cols[cols.length - 1]; if (c && b.cx - c.cx < W * 0.05) { c.items.push(b); c.cx = (c.cx * (c.items.length - 1) + b.cx) / c.items.length; } else cols.push({ cx: b.cx, items: [b] }); });
+        const toNodes = c => { const its = c.items.slice().sort((a, b) => a.cy - b.cy); const ns = []; for (let i = 0; i + 1 < its.length; i += 2) { const n = mk(its[i].id, its[i + 1].id); n.cy = (its[i].cy + its[i + 1].cy) / 2; n.cx = c.cx;
+          const lab = words.filter(w => Math.abs(w.cx - c.cx) < W * 0.06 && w.cy < its[i].cy && its[i].cy - w.cy < W * 0.05 && !/^(QUARTER|SEMI|SEMIS|FINAL)$/.test(w.t)).sort((a, b) => b.cy - a.cy)[0]; if (lab) { const line = words.filter(w => Math.abs(w.cy - lab.cy) < W * 0.01 && Math.abs(w.cx - lab.cx) < W * 0.1).sort((a, b) => a.cx - b.cx).map(w => w.t.charAt(0) + w.t.slice(1).toLowerCase()).join(" "); n.label = line + " Bowl"; } ns.push(n); } return ns; };
+        const center = cols.filter(c => Math.abs(c.cx - mid) < W * 0.07);
+        const left = cols.filter(c => c.cx < mid - W * 0.07).sort((a, b) => a.cx - b.cx), right = cols.filter(c => c.cx > mid + W * 0.07).sort((a, b) => b.cx - a.cx);
+        const chain = side => { let prev = null; for (const c of side) { const ns = toNodes(c); if (prev) ns.forEach((n, j) => { const kids = prev.length === ns.length ? [prev[j]] : prev.slice(j * 2, j * 2 + 2); n.children = kids.filter(Boolean); }); prev = ns; } return prev || []; };
+        const L = chain(left), Rr = chain(right); const C = center.length ? toNodes(center[0]) : [];
+        const sideRoot = ns => ns.length === 2 ? mk(null, null, ns) : ns[0];
+        if (C.length === 1) { C[0].children = [L.length === 1 ? L[0] : sideRoot(L), Rr.length === 1 ? Rr[0] : sideRoot(Rr)].filter(Boolean); pageRoots.push(C[0]); }
+        else { [sideRoot(L), sideRoot(Rr)].filter(Boolean).forEach(r => pageRoots.push(r)); }
+      }
+      let roots = pageRoots; while (roots.length > 1) { const nx = []; for (let i = 0; i < roots.length; i += 2) nx.push(roots[i + 1] ? mk(null, null, [roots[i], roots[i + 1]]) : roots[i]); roots = nx; }
+      return finishTree(roots, lv, y, "actual");
+    }
+    function projected(y, lv) {
+      const tab = lv === "FCS" ? "minor" : "major"; const ks = (S.rankKeys[y] || []).filter(k => k < 200); if (!ks.length) return null;
+      const k = ks[ks.length - 1]; const poll = S.poll(y, k, tab); const N = lv === "FCS" ? 24 : 12; if (poll.length < N) return null;
+      const seed = i => poll[i - 1].t; const byes = lv === "FCS" ? 8 : 4;
+      // Standard seeding: top seeds get byes; the rest play 5v12, 6v11... (FBS) or 9v24, 10v23... (FCS).
+      const order = lv === "FCS" ? [1, 8, 4, 5, 2, 7, 3, 6] : [1, 4, 2, 3];
+      const r2 = order.map(sd => { const opp = byes * 2 + 1 - sd; const lo = N + byes + 1 - opp; const r1 = mk(seed(opp), seed(lo)); return mk(seed(sd), null, [r1]); });
+      let level = r2; while (level.length > 1) { const nx = []; for (let i = 0; i < level.length; i += 2) nx.push(mk(null, null, [level[i], level[i + 1]])); level = nx; }
+      const t = finishTree(level, lv, y, "projected"); t.after = k; t.seeds = Object.fromEntries(poll.slice(0, N).map(r => [r.t, r.r])); return t;
+    }
+    S.bracket = (y, lv) => { const br = ((db.brackets || {})[y] || {})[lv]; if (br && br.layout && br.layout.pages.length) { try { return fromLayout(br.layout, lv, y); } catch (e) { console.error(e); } } return projected(y, lv); };
     // Per team per season
     const ts = {};
     const row = (id, y) => { const k = id + "|" + y; return ts[k] = ts[k] || { id, y, w: 0, l: 0, tie: 0, pf: 0, pa: 0, cw: 0, cl: 0, hw: 0, hl: 0, aw: 0, al: 0, nw: 0, nl: 0, pw: 0, pl: 0, games: [], confChamp: false, bowl: null, playoff: null, champ: false }; };
