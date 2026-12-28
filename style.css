@@ -37,7 +37,8 @@ th.sorted{color:var(--gold2)}
 td{padding:6px;border-bottom:1px solid var(--bg3);vertical-align:middle}
 tr.link{cursor:pointer} tr.link:hover td{background:var(--bg2)}
 tr.hl td{background:rgba(181,158,101,.18)}
-.team{display:inline-flex;align-items:center;gap:7px;text-decoration:none;white-space:nowrap}
+.team{display:inline-flex;align-items:center;gap:7px;text-decoration:none;white-space:nowrap;vertical-align:middle;line-height:1.2}
+.team>span{line-height:1.2}
 .badge{width:20px;height:20px;flex:none;display:inline-block;vertical-align:middle}
 .code{font:11px var(--px);color:var(--muted)}
 .rk{font:11px var(--px);color:var(--gold2)}
