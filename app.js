@@ -105,18 +105,20 @@ function favBox(S, y) {
   const cm = coachMap(); const L = latestKey(S);
   const rankNow = id => { const ks = S.rankKeys[y] || []; if (!ks.length) return null; const tab = S.levelOf(y, id) === "FCS" ? "minor" : "major"; const p = S.poll(y, ks[ks.length - 1], tab).find(x => x.t === id); return p ? p.r : null; };
   const lastGame = id => { const gs = S.seq(id); return gs.length ? gs[gs.length - 1] : null; };
-  const card = id => {
+  const row = id => {
     const r = y ? S.season(id, y) : null; const rk = rankNow(id); const g = lastGame(id);
-    let line = `<span class="muted">No games yet</span>`;
+    let res = `<span class="muted">—</span>`;
     if (g) {
-      const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as, o = g.a === id ? g.h : g.a, orank = g.a === id ? g.hr : g.ar;
-      const res = us > th ? "W" : us < th ? "L" : "T"; const thisWeek = L && g.y === L.y && g.k === L.k;
-      line = `${thisWeek ? "" : `<span class="muted">Off in ${esc(Core.weekLabel(Core.unkey(L.k).ph, Core.unkey(L.k).wk))} · last:</span> `}<b class="${res === "W" ? "w" : res === "L" ? "l" : ""}">${res} ${us}-${th}</b> ${g.n ? "vs" : g.h === id ? "vs" : "@"} ${orank ? `<span class="rk">#${orank}</span> ` : ""}${team(o)}${thisWeek ? (g.ti ? ` <span class="muted">· ${esc(g.ti)}</span>` : "") : ` <span class="muted">· ${g.y} ${esc(g.label)}${g.ti ? " · " + esc(g.ti) : ""}</span>`}`;
+      const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as, o = g.a === id ? g.h : g.a;
+      const R = us > th ? "W" : us < th ? "L" : "T"; const off = !(L && g.y === L.y && g.k === L.k);
+      res = off ? `<span class="muted">Off</span>` : `<b class="${R === "W" ? "w" : R === "L" ? "l" : ""}">${R} ${us}-${th}</b> <span class="muted">${g.h === id || g.n ? "vs" : "@"}</span> <a class="code" href="#/team/${o}" onclick="event.stopPropagation()">${esc(T(o).code)}</a>`;
     }
-    return `<div class="fav" onclick="if(!event.target.closest('a'))location.hash='#/team/${id}'"><div class="ft"><span class="lt"><span class="rk rkslot">${rk ? "#" + rk : ""}</span>${team(id)}</span>${cm[y] && cm[y].id === id ? '<span class="tag gold">Coaching</span>' : ""}<span class="n" style="margin-left:auto">${r ? rec(r.w, r.l, r.tie) : ""}</span></div><div class="fl small">${line}</div></div>`;
+    return `<tr class="link" onclick="location.hash='#/team/${id}'"><td class="n rk" style="width:2.6em">${rk ? "#" + rk : ""}</td><td>${team(id)}${cm[y] && cm[y].id === id ? ' <span class="tag gold">C</span>' : ""}</td><td class="n small muted">${r ? rec(r.w, r.l, r.tie) : ""}</td><td class="n small">${res}</td></tr>`;
   };
-  return `<div class="box"><h2>Your teams</h2>${L ? `<p class="small muted" style="margin:0 0 6px">Results from ${L.y} ${esc(Core.weekLabel(Core.unkey(L.k).ph, Core.unkey(L.k).wk))}</p>` : ""}${ids.map(card).join("")}
-    <p class="tiny muted">Star a team on its page to add it here. Teams you've coached are added automatically.</p></div>`;
+  let open = true; try { open = localStorage.getItem("favOpen") !== "0"; } catch (e) {}
+  return `<details class="box favs" ${open ? "open" : ""} ontoggle="try{localStorage.setItem('favOpen',this.open?'1':'0')}catch(e){}"><summary><h2>Your teams</h2></summary>
+    <table><thead><tr><th></th><th></th><th class="n">W-L</th><th class="n">${L ? esc(Core.weekLabel(Core.unkey(L.k).ph, Core.unkey(L.k).wk)) : ""}</th></tr></thead><tbody>${ids.map(row).join("")}</tbody></table>
+    <p class="tiny muted">Star a team on its page to add it here. Teams you've coached are added automatically (C = coaching now).</p></details>`;
 }
 
 Pages.coach = () => {

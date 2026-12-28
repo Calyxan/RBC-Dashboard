@@ -87,3 +87,7 @@ td.error{color:var(--err)} td.warn{color:var(--warn)}
 .fav{border:2px solid var(--bg3);background:var(--bg2);padding:7px 9px;margin:6px 0;cursor:pointer}
 .fav .ft{display:flex;align-items:center;gap:6px}.fav .fl{margin:3px 0 0 3.2em;line-height:1.5}
 .fav .fl .team .badge{width:16px;height:16px}
+details.box.favs>summary{list-style:none;cursor:pointer}details.box.favs>summary::-webkit-details-marker{display:none}
+details.box.favs>summary>h2{position:absolute;top:-13px;left:50%;transform:translateX(-50%);margin:0;background:var(--bg);padding:0 10px;font:16px var(--px);letter-spacing:1px;white-space:nowrap}
+details.box.favs>summary>h2::after{content:" ▾";color:var(--gold2)}details.box.favs:not([open])>summary>h2::after{content:" ▸"}
+details.box.favs:not([open]){padding:6px}details.box.favs .code{text-decoration:none}
