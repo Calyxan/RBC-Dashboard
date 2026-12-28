@@ -16,7 +16,14 @@ const Store = {
 
 const App = { db: null, teams: {}, teamReport: null, S: null, pending: null, sheetStatus: "" };
 async function save() { await Store.set("db", App.db); App.S = null; App.coach = null; }
-function stats() { return App.S || (App.S = Core.stats(App.db, App.teams)); }
+// "My games" filter: All, Not mine (leave out every game the team you coached that season played), Only mine.
+function gameFilter() { try { return localStorage.getItem("gameFilter") || "all"; } catch (e) { return "all"; } }
+function filteredDB(mode) {
+  if (mode === "all") return App.db; const cm = Core.coaching(App.db);
+  const mine = g => { const c = cm[g.y]; return !!(c && c.id && (g.a === c.id || g.h === c.id)); };
+  return Object.assign({}, App.db, { games: App.db.games.filter(g => mode === "only" ? mine(g) : !mine(g)) });
+}
+function stats() { const m = App.noFilter ? "all" : gameFilter(); if (App.S && App.Smode === m) return App.S; App.Smode = m; return App.S = Core.stats(filteredDB(m), App.teams); }
 function toast(m) { const t = document.createElement("div"); t.className = "toast"; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 
 async function loadTeams() {
@@ -644,6 +651,11 @@ function render(keepScroll) {
   const parts = path.replace(/^#\/?/, "").split("/"); const name = parts[0] || "home"; const arg = parts[1];
   const page = Pages[name] || Pages.home;
   $("#nav").innerHTML = NAV.map(([href, lab]) => `<a class="tab" href="${href}" ${(href === "#/" ? name === "home" : href.slice(2) === name) ? 'aria-current="page"' : ""}>${lab}</a>`).join("");
+  // Pages where the filter doesn't apply: importing, data tools, and the Coach tab (which is all about your games).
+  App.noFilter = ["import", "data", "coach"].includes(name); if (App.Smode !== (App.noFilter ? "all" : gameFilter())) App.S = null;
+  const gf = gameFilter(); const fb = $("#gfilt");
+  if (fb) { fb.hidden = App.noFilter; fb.innerHTML = `<span class="small muted">Games:</span>${[["all", "All"], ["ex", "Not mine"], ["only", "Only mine"]].map(([v, l]) => `<button data-gf="${v}" aria-pressed="${gf === v}">${l}</button>`).join("")}${gf !== "all" ? `<span class="tag gold">${gf === "ex" ? "Your teams' games left out" : "Only your teams' games"}</span>` : ""}`;
+    fb.querySelectorAll("[data-gf]").forEach(b => b.addEventListener("click", () => { try { localStorage.setItem("gameFilter", b.dataset.gf); } catch (e) {} App.S = null; render(true); })); }
   try { $("#main").innerHTML = page(q, arg); if (page.after) page.after(q, arg); }
   catch (e) { console.error(e); $("#main").innerHTML = `<div class="box"><h2>Something broke</h2><pre class="small" style="white-space:pre-wrap">${esc(e.stack || e)}</pre></div>`; }
   if (!keepScroll) window.scrollTo(0, 0);
