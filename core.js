@@ -261,7 +261,42 @@
   // they're usable, else file names), split into sessions at gaps of 3+ minutes (or at week changes),
   // and each session gets a season from its ranking pages; sessions without one borrow from neighbours,
   // counting a new season when the week number drops (postseason -> week 1).
+  // Second opinion from file names (2027-W5-3.png etc.): what each screenshot should be, checked against what was read.
+  function fileChecks(parsed) {
+    const out = []; const wl = (ph, wk) => weekLabel(ph, wk); const say = (lvl, f, msg) => out.push({ level: lvl, msg: f + ": " + msg, file: f });
+    const groups = {};
+    for (const p of parsed) {
+      const n = p.fn; if (!n) continue; const f = p.file;
+      const what = n.rank ? `${n.y} ${wl(n.ph, n.wk)} ranking page ${n.page}` : `${n.y} ${wl(n.ph, n.wk)} page ${n.page}`;
+      const g = groups[n.y + "|" + n.ph + "|" + n.wk] = groups[n.y + "|" + n.ph + "|" + n.wk] || { n, pages: new Set(), total: null, ranks: new Set(), files: [] };
+      g.files.push(f);
+      if (n.rank) g.ranks.add(n.page); else g.pages.add(n.page);
+      if (p.kind === "unknown") { say("error", f, `${what}: ${p.error || "couldn't read it"}. Its games are missing until it's re-taken or fixed by hand.`); continue; }
+      if (p.fromName) say("warn", f, `the header was covered or blurry, so the file name was used (${what}). Check its games.`);
+      if (n.rank !== (p.kind === "rankings")) { say("error", f, `named as ${n.rank ? "a ranking page" : "a game page"} but it looks like ${p.kind === "rankings" ? "a ranking page" : "a game page"}. Check the shortcut.`); continue; }
+      if (p.kind === "rankings") {
+        if (p.year && p.year !== n.y) say("warn", f, `named ${n.y} but the ranking page says ${p.year}.`);
+        if (p.ranks && p.ranks.length !== 10) say("warn", f, `read ${p.ranks.length} of 10 ranked teams.`);
+        const want = [1, 11, 21][n.page - 1]; if (want && p.ranks && p.ranks[0] && p.ranks[0].rank !== want) say("warn", f, `ranking page ${n.page} should start at #${want} but starts at #${p.ranks[0].rank}.`);
+      } else {
+        if (!p.fromName && (p.phase !== n.ph || p.week !== n.wk)) say("warn", f, `named ${wl(n.ph, n.wk)} but the screen says ${wl(p.phase, p.week)}. Using the screen.`);
+        else if (!p.fromName && p.page !== n.page) say("warn", f, `named page ${n.page} but the screen says page ${p.page}.`);
+        if (p.pages) g.total = Math.max(g.total || 0, p.pages);
+        const bad = (p.games || []).filter(x => x.bad).length; if (bad) say("warn", f, `${bad} line${bad > 1 ? "s" : ""} couldn't be read.`);
+      }
+    }
+    for (const g of Object.values(groups)) {
+      const { n } = g; const pre = `${n.y}-${{ R: "W", S: "SE", P: "PS" }[n.ph]}${n.wk}-`;
+      if (g.total) { const miss = []; for (let i = 1; i <= g.total; i++) if (!g.pages.has(i)) miss.push(pre + i); if (miss.length) out.push({ level: "warn", msg: `${n.y} ${wl(n.ph, n.wk)}: missing ${miss.join(", ")} (the screen says ${g.total} pages).` }); }
+      if (n.ph !== "P" && g.ranks.size && g.ranks.size < 3) { const miss = [1, 2, 3].filter(i => !g.ranks.has(i)).map(i => pre + "R" + i); out.push({ level: "warn", msg: `${n.y} ${wl(n.ph, n.wk)}: missing ${miss.join(", ")}.` }); }
+      if (n.ph === "R" && !g.ranks.size && g.pages.size) out.push({ level: "warn", msg: `${n.y} ${wl(n.ph, n.wk)}: no ranking pages (${pre}R1 to R3).` });
+    }
+    return out;
+  }
   function buildAll(db, teams, parsed) {
+    // Named files say their season and, for ranking pages, their week outright.
+    parsed.forEach(p => { if (p.fn && p.fn.rank) p.forceK = key(p.fn.ph, p.fn.wk); });
+    const allNamed = parsed.length > 0 && parsed.every(p => p.fn);
     const items = parsed.map((p, i) => ({ p, i, t: p.time || 0 }));
     const times = items.map(x => x.t).filter(Boolean); const span = times.length ? Math.max(...times) - Math.min(...times) : 0;
     const useTime = times.length === items.length && new Set(times).size > items.length / 2 && span > 5 * 60e3;
@@ -279,13 +314,14 @@
     }
     // Without times, a run of ranking pages belongs with the week next to it: join it to the session before it (or after, if first).
     if (!useTime) for (let i = sessions.length - 1; i >= 0; i--) { const s = sessions[i]; if (s.k == null && sessions.length > 1) { const t = sessions[i - 1] || sessions[i + 1]; t.items.push(...s.items); if (!t.year) t.year = s.year; sessions.splice(i, 1); } }
+    for (const s of sessions) { const fy = {}; s.items.forEach(it => { if (it.p.fn) fy[it.p.fn.y] = (fy[it.p.fn.y] || 0) + 1; }); const top = Object.entries(fy).sort((a, b) => b[1] - a[1])[0]; if (top) { s.year = +top[0]; s.named = true; } }
     // Fill in seasons.
     // Bowl and playoff pages carry a year too, but late-postseason pages are dated the next year (the 2026
     // season's final says "2027 MAJOR CHAMPS"). So a postseason page dated Y+1 that follows season Y's earlier
     // postseason weeks, or that comes before any of Y+1's regular season, belongs to season Y.
     let prevY = null, prevK = null;
     for (const s of sessions) {
-      if (!s.year && s.ty) {
+      if (!s.year && s.ty) { // (named sessions already have their year)
         let t = +Object.entries(s.ty).sort((a, b) => b[1] - a[1])[0][0];
         if (s.k != null && s.k >= 200) {
           const contPile = prevY === t - 1 && prevK != null && prevK >= 200 && prevK < s.k;
@@ -304,7 +340,7 @@
     y = null; let nk = null;
     for (let i = sessions.length - 1; i >= 0; i--) { const s = sessions[i]; if (s.yr) { y = s.yr; nk = s.k; continue; } if (y != null) { s.yr = (useTime && nk != null && s.k != null && Math.max(...s.ks) > nk) ? y - 1 : y; } if (s.k != null) nk = s.k; }
     // A session with one week sends its ranking pages to that week.
-    if (useTime) for (const s of sessions) if (s.ks.size === 1) s.items.forEach(it => { if (it.p.kind === "rankings") it.p.forceK = s.k; });
+    if (useTime) for (const s of sessions) if (s.ks.size === 1) s.items.forEach(it => { if (it.p.kind === "rankings" && !(it.p.fn && it.p.fn.rank)) it.p.forceK = s.k; });
     const byYear = {}; for (const s of sessions) (byYear[s.yr || 0] = byYear[s.yr || 0] || []).push(...s.items);
     const out = { batches: [], issues: [], files: parsed.length, useTime, sessions: sessions.length, years: [] };
     for (const yk of Object.keys(byYear).map(Number).sort((a, b) => (a || 1e9) - (b || 1e9))) {
@@ -314,7 +350,8 @@
       out.issues.push(...M.issues.filter(i => !/more than one season/.test(i.msg)));
       out.years.push(yk || null);
     }
-    out.block = !useTime && ry.length > 1;
+    out.block = !useTime && !allNamed && ry.length > 1;
+    out.fileChecks = fileChecks(parsed); out.named = parsed.filter(p => p.fn).length;
     if (out.block) out.issues.unshift({ level: "error", msg: "These screenshots span seasons " + ry.join(" and ") + ", but your phone didn't pass along when each was taken, so the app can't split them safely. Import one season at a time." });
     if (out.years.includes(null)) out.issues.push({ level: "error", msg: "Couldn't tell the season for some weeks (no ranking pages near them). Type the year for those below." });
     return out;

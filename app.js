@@ -490,7 +490,7 @@ async function runImport(files) {
     const left = i ? Math.round((Date.now() - t0) / i * (files.length - i) / 1000) : null;
     $("#pt").textContent = `Reading ${i + 1} of ${files.length}…${left != null && files.length > 12 ? " about " + (left > 90 ? Math.round(left / 60) + " min" : left + " s") + " left" : ""}`; prog.querySelector("i").style.width = (100 * i / files.length) + "%";
     await new Promise(r => setTimeout(r, 10));
-    try { const img = await fileToImageData(files[i]); const r = RBScreen.parse(img, self.RBFONT); r.file = files[i].name; r.time = files[i].lastModified || 0; delete r.panel; parsed.push(r); }
+    try { const img = await fileToImageData(files[i]); const fn = RBScreen.nameInfo(files[i].name); const r = RBScreen.parse(img, self.RBFONT, fn); r.fn = fn; r.file = files[i].name; r.time = files[i].lastModified || 0; delete r.panel; parsed.push(r); }
     catch (e) { parsed.push({ kind: "unknown", file: files[i].name, error: "Couldn't open image (" + e.message + ")" }); }
   }
   $("#pt").textContent = "Sorting into weeks…"; await new Promise(r => setTimeout(r, 10));
@@ -534,7 +534,7 @@ function reviewPage(P) {
   const flat = allP.flat(); const errs = flat.filter(p => p.level === "error").length;
   const grps = [...new Set(B.map(x => x.grp))];
   const miss = grps.map(gp => { const bs = B.filter(x => x.grp === gp); const y = bs[0].year; return y ? { y, w: missingWeeks(y, bs.map(x => x.k)) } : null; }).filter(x => x && x.w.length);
-  const other = [...M.issues, ...B.flatMap((bb) => bb.issues.filter(i => !/Unknown team|Couldn't read a game|Low confidence|Same team|Guessed/.test(i.msg)).map(i => ({ ...i, msg: wkName(bb) + ": " + i.msg })))];
+  const other = [...M.issues.filter(i => !(M.named && /Not a schedule|Couldn't read|Unrecognized/.test(i.msg))), ...B.flatMap((bb) => bb.issues.filter(i => !/Unknown team|Couldn't read a game|Low confidence|Same team|Guessed/.test(i.msg) && !(M.named && /Missing page/.test(i.msg))).map(i => ({ ...i, msg: wkName(bb) + ": " + i.msg })))];
   const sc = (bi, g, f) => `<input class="sc" type="number" inputmode="numeric" data-b="${bi}" data-g="${g.i}" data-f="${f}" value="${g[f] ?? ""}">`;
   const fixRow = p => p.g
     ? `<div class="fix ${p.level}"><div class="small"><b>${esc(wkName(B[p.bi]))}</b> · ${esc(p.msg)}</div><div class="tiny muted">read: ${esc(p.g.raw)}${p.g.title ? " · " + esc(p.g.title) : ""}</div>
@@ -550,6 +550,9 @@ function reviewPage(P) {
     </tbody></table></div>` : ""}
     ${miss.map(m => `<p class="small" style="color:var(--warn)">Not imported yet for ${m.y}: week${m.w.length > 1 ? "s" : ""} ${m.w.join(", ")}. Poll checks after ${m.w.length > 1 ? "those" : "that week"} won't match until ${m.w.length > 1 ? "they're" : "it's"} in.</p>`).join("")}
     ${other.length ? `<ul class="issues small">${other.map(i => `<li class="${i.level}">${esc(i.msg)}</li>`).join("")}</ul>` : ""}
+    ${M.named ? `<details class="filechk" ${(M.fileChecks || []).some(i => i.level === "error") ? "open" : ""}><summary>File name checks (${(M.fileChecks || []).length ? (M.fileChecks || []).length + " to look at" : "all match"})</summary>
+      <p class="tiny muted">${M.named} of ${M.files} screenshots have shortcut names (like 2027-W5-3). Each one is checked against what the screen says: season, week, page, and whether every page and ranking page is there.</p>
+      ${(M.fileChecks || []).length ? `<ul class="issues small">${M.fileChecks.map(i => `<li class="${i.level}">${esc(i.msg)}</li>`).join("")}</ul>` : `<p class="small w">Every file matches its screen, and no pages are missing.</p>`}</details>` : ""}
     <div class="row" style="margin-top:12px"><button class="btn gold" id="saveB" ${B.length && B.every(x => x.year) && !M.block ? "" : "disabled"}>Save ${B.length > 1 ? "all " + B.length + " weeks" : "week"}</button><button class="btn" id="cancelB">Cancel</button>${errs ? `<span class="small" style="color:var(--err)">${errs} game${errs > 1 ? "s" : ""} still need a team. Unfixed ones are skipped.</span>` : ""}</div></div>
     ${flat.length ? `<div class="box"><h2>Needs a look (${flat.length})</h2><p class="small muted">Pick the right team from the list. The app remembers it, so the same code is read correctly from now on.</p>${flat.map(fixRow).join("")}</div>` : B.length ? `<p class="w" style="margin:14px 0">Everything read cleanly.</p>` : ""}
     ${b ? `<div class="box"><h2>${esc(wkName(b))}</h2>

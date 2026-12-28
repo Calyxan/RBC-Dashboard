@@ -34,7 +34,13 @@
     return l >= r ? "major" : "minor";
   }
 
-  function parse(img, font) {
+  // File names from the screenshot shortcut, e.g. 2027-W5-3.png (week 5, page 3), 2027-W5-R2.png (rankings page 2),
+  // 2026-SE1-4.png (season end 1), 2026-PS3-9.png (postseason 3). Used as a second opinion and as a fallback.
+  function nameInfo(name) {
+    const m = String(name || "").match(/(\d{4})\s*-\s*(W|SE|PS)\s*(\d+)\s*-\s*(R?)\s*(\d+)/i); if (!m) return null;
+    return { y: +m[1], ph: { W: "R", SE: "S", PS: "P" }[m[2].toUpperCase()], wk: +m[3], rank: !!m[4], page: +m[5] };
+  }
+  function parse(img, font, hint) {
     const p = panel(img);
     if (!p) return { kind: "unknown", error: "Couldn't find the league panel on this screenshot." };
     let u = p.border / 2;
@@ -60,6 +66,15 @@
       return { ...base, kind: "bracket", phase: "P", week: +m[1], page: +m[2], pages: +m[3], ...br };
     }
     if ((m = header.match(/(\d{4}).*OVR/))) return { ...base, kind: "rankings", year: +m[1], tab: rankTab(img, p), ranks: rankRows(rows, p, u) };
+    // Header unreadable (a notification banner over it, say): fall back on the file name to know what the page is.
+    if (hint) {
+      const fb = { ...base, fromName: true, phase: hint.ph, week: hint.wk, page: hint.page, pages: null };
+      if (hint.rank) return { ...fb, kind: "rankings", year: hint.y, tab: rankTab(img, p), ranks: rankRows(rows, p, u) };
+      if (hint.ph === "R") { const gs = scheduleGames(rows, p, u); if (gs.some(g => !g.bad)) return { ...fb, kind: "schedule", games: gs }; }
+      else { const tg = titledGames(rows, u); if (tg.length) return { ...fb, kind: "titled", games: tg };
+        if (hint.ph === "P") { const br = bracket(words, u); if (br.pairs.length || br.games.length) return { ...fb, kind: "bracket", ...br }; } }
+      return { ...base, kind: "unknown", phase: hint.ph, week: hint.wk, page: hint.page, error: "Couldn't read this screen (the header is covered or blurry)" };
+    }
     return { ...base, kind: "unknown", error: "Unrecognized screen header: " + header };
   }
 
@@ -97,9 +112,9 @@
       let ws = r.words.filter(w => !/^[?▲▼]+$/.test(w.text));
       let li = -1; for (let i = ws.length - 1; i > 0; i--) if (isNum(ws[i].text) && isNum(ws[i - 1].text)) { li = i; break; }
       if (li < 3) continue; ws = ws.slice(0, li + 1);
-      const m = ws[0].text.match(/^(\d+)\((\d+)\)$/); if (!m) continue;
+      const m = ws[0].text.match(/^(\d+)(?:\((\d+)\))?$/); if (!m) continue; // week 1 has no (previous rank)
       const n = ws.length;
-      out.push({ rank: +m[1], prev: +m[2], name: wordsText(ws.slice(1, n - 2)), w: +ws[n - 2].text, l: +ws[n - 1].text, unsure: ws.reduce((a, w) => a + w.unsure, 0) });
+      out.push({ rank: +m[1], prev: m[2] ? +m[2] : null, name: wordsText(ws.slice(1, n - 2)), w: +ws[n - 2].text, l: +ws[n - 1].text, unsure: ws.reduce((a, w) => a + w.unsure, 0) });
     }
     return out;
   }
@@ -114,7 +129,9 @@
       for (let i = 0; i + 1 < ns.length; i++) {
         const a = ns[i], b = ns[i + 1]; if ((b.x0 - a.x1) / u > 8) continue;
         const cx = (a.x0 + b.x1) / 2;
-        const above = codes.filter(c => c.base < a.base && a.base - c.base < 40 * u && Math.abs(c.cx - cx) < 6 * u).sort((x, y) => y.base - x.base).slice(0, 2);
+        // The two boxes straight above the score. Later rounds (QUARTER) space their two boxes far apart, so look further up.
+        const above = codes.filter(c => !used.has(c) && !/^(QUARTER|SEMI|SEMIS|FINAL|FINALS)$/.test(c.text) && c.base < a.base && a.base - c.base < 75 * u && Math.abs(c.cx - cx) < 6 * u).sort((x, y) => y.base - x.base).slice(0, 2);
+        if (above.length === 2 && a.base - above[0].base > 30 * u) continue;
         if (above.length < 2) continue;
         const [bot, top] = above; games.push({ away: top.text, home: bot.text, as: +a.text, hs: +b.text, topSlot: top.text, unsure: a.unsure + b.unsure + top.unsure + bot.unsure, cx, base: a.base });
         used.add(top); used.add(bot); i++;
@@ -129,5 +146,5 @@
     for (const s of rest) { if (taken.has(s)) continue; const t = rest.find(o => o !== s && !taken.has(o) && Math.abs(o.cx - s.cx) < 4 * u && o.base > s.base && o.base - s.base < 24 * u); if (t) { taken.add(s); taken.add(t); const lab = labels.filter(l => Math.abs(l.cx - s.cx) < 10 * u && l.base < s.base && s.base - l.base < 18 * u).sort((a, b) => b.base - a.base)[0]; pairs.push({ top: s.code, bottom: t.code, label: lab ? lab.text : null }); } }
     return { games, pairs, labels: labels.map(l => l.text) };
   }
-  return { panel, parse };
+  return { panel, parse, nameInfo };
 });
