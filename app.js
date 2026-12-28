@@ -630,6 +630,7 @@ window.addEventListener("hashchange", () => render());
   try { App.db = (await Store.get("db")) || Core.emptyDB(); } catch (e) { App.db = Core.emptyDB(); }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   await loadTeams();
+  try { const m = Core.fixPostseasonYears(App.db); if (m) { await save(); toast(`Moved ${m} late-postseason games back to their season.`); } } catch (e) { console.error(e); }
   try { const n = Core.dedupe(App.db); if (n) { await save(); toast(`Cleaned up ${n} out-of-date game${n > 1 ? "s" : ""} from a repeated week.`); } } catch (e) { console.error(e); }
   render();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

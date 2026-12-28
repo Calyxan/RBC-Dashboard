@@ -274,14 +274,31 @@
       if (brk) { cur = { items: [], k: null, ks: new Set(), year: null }; sessions.push(cur); }
       cur.items.push(it); if (k != null) { cur.ks.add(k); if (cur.k == null) cur.k = k; }
       if (it.p.kind === "rankings" && it.p.year) cur.year = cur.year || it.p.year;
+      if (it.p.kind === "titled") (it.p.games || []).forEach(g => { if (g.year) (cur.ty = cur.ty || {})[g.year] = ((cur.ty || {})[g.year] || 0) + 1; });
       last = it;
     }
     // Without times, a run of ranking pages belongs with the week next to it: join it to the session before it (or after, if first).
     if (!useTime) for (let i = sessions.length - 1; i >= 0; i--) { const s = sessions[i]; if (s.k == null && sessions.length > 1) { const t = sessions[i - 1] || sessions[i + 1]; t.items.push(...s.items); if (!t.year) t.year = s.year; sessions.splice(i, 1); } }
     // Fill in seasons.
+    // Bowl and playoff pages carry a year too, but late-postseason pages are dated the next year (the 2026
+    // season's final says "2027 MAJOR CHAMPS"). So a postseason page dated Y+1 that follows season Y's earlier
+    // postseason weeks, or that comes before any of Y+1's regular season, belongs to season Y.
+    let prevY = null, prevK = null;
+    for (const s of sessions) {
+      if (!s.year && s.ty) {
+        let t = +Object.entries(s.ty).sort((a, b) => b[1] - a[1])[0][0];
+        if (s.k != null && s.k >= 200) {
+          const contPile = prevY === t - 1 && prevK != null && prevK >= 200 && prevK < s.k;
+          const contDb = db.games.some(g => g.y === t - 1 && g.ph === "P" && key(g.ph, g.wk) < s.k) && !db.games.some(g => g.y === t && g.ph === "R");
+          if (contPile || contDb) t = t - 1;
+        }
+        s.year = t;
+      }
+      if (s.year) prevY = s.year; if (s.k != null) prevK = Math.max(...s.ks);
+    }
     // Week numbers only mark a new season when the order is trustworthy (screenshot times).
-    const ry = [...new Set(sessions.map(s => s.year).filter(Boolean))];
-    if (!useTime && ry.length === 1) sessions.forEach(s => { s.year = ry[0]; });
+    const ry = [...new Set(sessions.filter(s => s.items.some(it => it.p.kind === "rankings" && it.p.year)).map(s => s.year).filter(Boolean))];
+    if (!useTime && ry.length === 1) sessions.forEach(s => { if (!s.ty || s.year === ry[0] || s.year === ry[0] + 1) s.year = ry[0]; });
     let y = null, lk = null;
     for (const s of sessions) { if (s.year) y = s.year; else if (useTime && y != null && s.k != null && lk != null && s.k < lk) y = y + 1; s.yr = s.year || y; if (s.k != null) lk = Math.max(...s.ks); }
     y = null; let nk = null;
@@ -381,6 +398,25 @@
     if (drop.size) db.games = db.games.filter(g => !drop.has(g));
     prune(db); return drop.size;
   }
+  // Fix postseason weeks saved under the following year (the late-postseason pages are dated a year ahead).
+  function fixPostseasonYears(db) {
+    let moved = 0; const ys = [...new Set(db.games.map(g => g.y))];
+    for (const y of ys) {
+      if (db.games.some(g => g.y === y && g.ph !== "P")) continue; // year has its own regular season: leave it
+      if (!db.games.some(g => g.y === y - 1 && g.ph === "R")) continue;
+      for (const g of db.games) if (g.y === y && g.ph === "P") { g.y = y - 1; moved++; }
+      db.batches.forEach(b => { if (b.y === y && b.k >= 200) b.y = y - 1; });
+      for (const rk of Object.keys(db.ranks)) { const [ry, k] = rk.split("|"); if (+ry === y && +k >= 200) { const to = (y - 1) + "|" + k; if (!db.ranks[to]) db.ranks[to] = db.ranks[rk]; delete db.ranks[rk]; } }
+      if (db.brackets && db.brackets[y]) { db.brackets[y - 1] = Object.assign({}, db.brackets[y], db.brackets[y - 1] || {}); delete db.brackets[y]; }
+    }
+    if (moved) { // the same postseason game saved twice: keep the newest import
+      const order = {}; db.batches.forEach((b, i) => order[b.id] = i); const best = {};
+      for (const g of db.games) if (g.ph === "P") { const k = g.y + "|" + [g.a, g.h].sort().join("|"); if (!best[k] || (order[g.b] ?? -1) > (order[best[k].b] ?? -1)) best[k] = g; }
+      db.games = db.games.filter(g => g.ph !== "P" || best[g.y + "|" + [g.a, g.h].sort().join("|")] === g);
+      db.games.sort((a, b) => a.y - b.y || key(a.ph, a.wk) - key(b.ph, b.wk)); prune(db);
+    }
+    return moved;
+  }
   function removeBatch(db, id) {
     db.games = db.games.filter(g => g.b !== id);
     for (const rk in db.ranks) if (db.ranks[rk].b === id) delete db.ranks[rk];
@@ -425,7 +461,11 @@
         const r1 = new Set((br[lv] || {}).r1 || []); const wins = {};
         const names = RN[lv]; const entry = id => r1.size ? (r1.has(id) ? 0 : 1) : 0;
         for (const g of ps) {
-          const ri = Math.max(entry(g.a) + (wins[g.a] || 0), entry(g.h) + (wins[g.h] || 0));
+          // Round from the bracket path, never earlier than the postseason week implies (FBS: wk1 first round,
+          // wk3 quarters, wk4 semis, wk5 final; FCS: one round a week), and "...CHAMPS" pages are always the final.
+          const floor = g.ph === "P" ? (lv === "FCS" ? g.wk - 1 : g.wk >= 3 ? g.wk - 2 : 0) : 0;
+          const champsPage = /CHAMP/.test(String(g.ti || "").toUpperCase());
+          const ri = champsPage ? names.length - 1 : Math.min(names.length - 1, Math.max(floor, entry(g.a) + (wins[g.a] || 0), entry(g.h) + (wins[g.h] || 0)));
           g.round = names[Math.min(ri, names.length - 1)]; g.ri = ri; g.lastRound = ri >= names.length - 1;
           if (g.w) wins[g.w] = (wins[g.w] || 0) + 1;
         }
@@ -513,5 +553,5 @@
     return S;
   }
 
-  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, coaching, commit, dedupe, removeBatch, stats, titleCase, NEUTRAL };
+  return { key, unkey, weekLabel, norm, squash, teamsFromRows, emptyDB, syncTeams, resolver, buildBatch, buildMany, buildAll, coaching, commit, dedupe, fixPostseasonYears, removeBatch, stats, titleCase, NEUTRAL };
 });
