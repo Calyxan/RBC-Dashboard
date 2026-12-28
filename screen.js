@@ -54,7 +54,10 @@
     if ((m = header.match(/POSTSEASON\s*(\d+)\s*\((\d+)\/(\d+)\)/))) {
       const tg = titledGames(rows, u);
       if (tg.length) return { ...base, kind: "titled", phase: "P", week: +m[1], page: +m[2], pages: +m[3], games: tg };
-      return { ...base, kind: "bracket", phase: "P", week: +m[1], page: +m[2], pages: +m[3], ...bracket(words, u) };
+      const br = bracket(words, u);
+      // A page with no games and no bracket matchups wasn't understood: say so instead of skipping it quietly.
+      if (!br.pairs.length && !br.games.length) return { ...base, kind: "unknown", phase: "P", week: +m[1], page: +m[2], pages: +m[3], error: `Couldn't read ${header}. Send this screenshot to Claude to fix the reader` };
+      return { ...base, kind: "bracket", phase: "P", week: +m[1], page: +m[2], pages: +m[3], ...br };
     }
     if ((m = header.match(/(\d{4}).*OVR/))) return { ...base, kind: "rankings", year: +m[1], tab: rankTab(img, p), ranks: rankRows(rows, p, u) };
     return { ...base, kind: "unknown", error: "Unrecognized screen header: " + header };
