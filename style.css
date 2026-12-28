@@ -83,3 +83,6 @@ td.error{color:var(--err)} td.warn{color:var(--warn)}
 .bed-row{display:flex;gap:8px;align-items:center;margin:6px 0}.bed-row>span{width:44px;flex:none}
 .sw{display:flex;flex-wrap:wrap;gap:6px}.swc{width:30px;height:30px;border:2px solid var(--bg3);cursor:pointer;padding:0;border-radius:50%}
 .swc.on{border:3px solid var(--gold2);box-shadow:0 0 0 2px var(--bg)}.swc.auto{width:auto;border-radius:0;padding:0 8px;font:10px var(--px);background:var(--bg2);height:30px}
+.fav{border:2px solid var(--bg3);background:var(--bg2);padding:7px 9px;margin:6px 0;cursor:pointer}
+.fav .ft{display:flex;align-items:center;gap:6px}.fav .fl{margin:3px 0 0 3.2em;line-height:1.5}
+.fav .fl .team .badge{width:16px;height:16px}

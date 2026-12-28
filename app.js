@@ -102,9 +102,20 @@ async function toggleFav(id) {
 }
 function favBox(S, y) {
   const ids = favIds(); if (!ids.length) return "";
-  const cm = coachMap();
-  return `<div class="box"><h2>Your teams</h2><table><tbody>${ids.map(id => { const r = y ? S.season(id, y) : null; const a = S.at[id];
-    return `<tr class="link" onclick="location.hash='#/team/${id}'"><td>${team(id)}${cm[y] && cm[y].id === id ? ' <span class="tag gold">Coaching</span>' : ""}</td><td class="n">${r ? rec(r.w, r.l, r.tie) : ""}</td><td class="n small muted">${r && r.weeksRanked && S.rankKeys[y] ? (() => { const k = S.rankKeys[y][S.rankKeys[y].length - 1]; const p = S.poll(y, k).find(x => x.t === id); return p ? "#" + p.r : ""; })() : ""}</td><td class="n small muted hide-sm">${a ? rec(a.w, a.l) + " all-time" : ""}</td></tr>`; }).join("")}</tbody></table>
+  const cm = coachMap(); const L = latestKey(S);
+  const rankNow = id => { const ks = S.rankKeys[y] || []; if (!ks.length) return null; const tab = S.levelOf(y, id) === "FCS" ? "minor" : "major"; const p = S.poll(y, ks[ks.length - 1], tab).find(x => x.t === id); return p ? p.r : null; };
+  const lastGame = id => { const gs = S.seq(id); return gs.length ? gs[gs.length - 1] : null; };
+  const card = id => {
+    const r = y ? S.season(id, y) : null; const rk = rankNow(id); const g = lastGame(id);
+    let line = `<span class="muted">No games yet</span>`;
+    if (g) {
+      const us = g.a === id ? g.as : g.hs, th = g.a === id ? g.hs : g.as, o = g.a === id ? g.h : g.a, orank = g.a === id ? g.hr : g.ar;
+      const res = us > th ? "W" : us < th ? "L" : "T"; const thisWeek = L && g.y === L.y && g.k === L.k;
+      line = `${thisWeek ? "" : `<span class="muted">Off in ${esc(Core.weekLabel(Core.unkey(L.k).ph, Core.unkey(L.k).wk))} · last:</span> `}<b class="${res === "W" ? "w" : res === "L" ? "l" : ""}">${res} ${us}-${th}</b> ${g.n ? "vs" : g.h === id ? "vs" : "@"} ${orank ? `<span class="rk">#${orank}</span> ` : ""}${team(o)}${thisWeek ? (g.ti ? ` <span class="muted">· ${esc(g.ti)}</span>` : "") : ` <span class="muted">· ${g.y} ${esc(g.label)}${g.ti ? " · " + esc(g.ti) : ""}</span>`}`;
+    }
+    return `<div class="fav" onclick="if(!event.target.closest('a'))location.hash='#/team/${id}'"><div class="ft"><span class="lt"><span class="rk rkslot">${rk ? "#" + rk : ""}</span>${team(id)}</span>${cm[y] && cm[y].id === id ? '<span class="tag gold">Coaching</span>' : ""}<span class="n" style="margin-left:auto">${r ? rec(r.w, r.l, r.tie) : ""}</span></div><div class="fl small">${line}</div></div>`;
+  };
+  return `<div class="box"><h2>Your teams</h2>${L ? `<p class="small muted" style="margin:0 0 6px">Results from ${L.y} ${esc(Core.weekLabel(Core.unkey(L.k).ph, Core.unkey(L.k).wk))}</p>` : ""}${ids.map(card).join("")}
     <p class="tiny muted">Star a team on its page to add it here. Teams you've coached are added automatically.</p></div>`;
 }
 
