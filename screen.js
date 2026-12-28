@@ -75,7 +75,10 @@
     const games = [];
     for (let i = 0; i < rows.length; i++) {
       const t = wordsText(rows[i].words); const m = t.match(/^(\d{4})\s+(.+)$/);
-      if (!m || !/(CHAMPIONSHIP|BOWL|GAME|CLASSIC|FINAL|TITLE)/.test(m[2])) continue;
+      if (!m) continue;
+      // A titled game: "YEAR TITLE" / location / "Away 18 33 Home". Known title words, or the layout itself.
+      const nx = rows[i + 2] ? rows[i + 2].words : []; const hasPair = nx.some((w, k) => isNum(w.text) && nx[k + 1] && isNum(nx[k + 1].text));
+      if (!/(CHAMP|BOWL|GAME|CLASSIC|FINAL|TITLE)/.test(m[2]) && !hasPair) continue;
       const loc = rows[i + 1] ? wordsText(rows[i + 1].words) : ""; const mr = rows[i + 2] ? rows[i + 2].words : [];
       const ni = mr.findIndex((w, k) => isNum(w.text) && mr[k + 1] && isNum(mr[k + 1].text));
       if (ni < 1) { games.push({ year: +m[1], title: m[2], loc, bad: true, raw: wordsText(mr) }); continue; }
