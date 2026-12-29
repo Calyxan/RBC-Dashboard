@@ -80,11 +80,12 @@ function sortable(tableId) {
     rows.forEach(r => body.appendChild(r));
   }));
 }
-function gameCard(g, focus) {
+function gameCard(g, opts) {
+  opts = opts || {};
   const aw = g.w === g.a, hw = g.w === g.h;
   const line = (id, sc, win, rk) => `<div class="ln ${win ? "win" : ""}"><span class="lt"><span class="rk rkslot">${rk ? "#" + rk : ""}</span>${team(id)}</span><span class="num">${sc}</span></div>`;
   const up = isUpset(g);
-  return `<div class="game" onclick="location.hash='#/h2h?a=${g.a}&b=${g.h}'">${line(g.a, g.as, aw, g.ar)}${line(g.h, g.hs, hw, g.hr)}<div class="meta">${esc(g.label)}${g.n ? " · neutral" : ""}${g.lo ? " · " + esc(g.lo) : ""}${up ? ' · <span class="tag gold">Upset</span>' : ""}${g.cross ? ' <span class="tag">FBS v FCS</span>' : ""}</div></div>`;
+  return `<div class="game" onclick="location.hash='#/h2h?a=${g.a}&b=${g.h}'">${line(g.a, g.as, aw, g.ar)}${line(g.h, g.hs, hw, g.hr)}<div class="meta">${esc(g.label)}${g.n ? " · neutral" : ""}${g.lo ? " · " + esc(g.lo) : ""}${up ? (opts.strong ? ' · <span class="tag gold">Upset</span>' : ' <span class="upset" title="Upset">▲ upset</span>') : ""}${g.cross ? ' <span class="tag">FBS v FCS</span>' : ""}</div></div>`;
 }
 function isUpset(g) { if (!g.w) return false; const wr = g.w === g.a ? g.ar : g.hr, lr = g.w === g.a ? g.hr : g.ar; return lr != null && (wr == null || wr - lr >= 5); }
 function upsetSize(g) { const wr = g.w === g.a ? g.ar : g.hr, lr = g.w === g.a ? g.hr : g.ar; return (wr == null ? 31 : wr) - lr; }
@@ -94,6 +95,21 @@ function segBtns(name, opts, cur) { return `<span class="seg">${opts.map(o => `<
 function bindSeg(route) { document.querySelectorAll("[data-seg]").forEach(el => el.addEventListener("click", () => { const p = new URLSearchParams(location.hash.split("?")[1] || ""); p.set(el.dataset.seg, el.dataset.v); location.hash = route + "?" + p.toString(); })); }
 function latestKey(S) { const g = S.games[S.games.length - 1]; return g ? { y: g.y, k: g.k } : null; }
 function noData() { return `<div class="box"><h2>No games yet</h2><p>Import a week of screenshots to get started: all the <b>Schedule</b> pages for one week, plus the <b>Ranking</b> pages.</p><a class="btn gold" href="#/import">Import screenshots</a></div>`; }
+
+// ---------- Rivalries ----------
+const rivKey = (a, b) => [a, b].sort().join("|");
+function rivals() { return (App.db.rivals || []).filter(r => App.teams[r.a] && App.teams[r.b]); }
+function isRival(a, b) { return rivals().some(r => rivKey(r.a, r.b) === rivKey(a, b)); }
+async function addRival(a, b) { if (!a || !b || a === b || isRival(a, b)) return; (App.db.rivals = App.db.rivals || []).push({ a, b, at: Date.now() }); await save(); }
+async function removeRival(a, b) { App.db.rivals = (App.db.rivals || []).filter(r => rivKey(r.a, r.b) !== rivKey(a, b)); await save(); }
+// One past meeting in two lines: when and where, then the score (team a on the left).
+function meetRow(g, a) {
+  const b = g.a === a ? g.h : g.a; const sa = g.a === a ? g.as : g.hs, sb = g.a === a ? g.hs : g.as; const ra = g.a === a ? g.ar : g.hr, rb = g.a === a ? g.hr : g.ar;
+  const where = g.n ? "neutral" : g.h === a ? "home" : "away";
+  return `<div class="meet"><div class="m1">${g.y} ${esc(g.label)}${g.ti ? " · " + esc(g.ti) : ""} · ${where}${isUpset(g) ? ' <span class="upset">▲ upset</span>' : ""}</div>
+    <div class="m2"><span class="${sa > sb ? "win" : ""}">${ra ? `<span class="rk">#${ra}</span> ` : ""}${team(a, { code: true })} <span class="num sc2">${sa}</span></span><span class="muted">–</span><span class="${sb > sa ? "win" : ""}"><span class="num sc2">${sb}</span> ${team(b, { code: true })}${rb ? ` <span class="rk">#${rb}</span>` : ""}</span></div></div>`;
+}
+function teamOptions(S) { const fv = favIds(); return Object.values(App.teams).filter(t => t.active || S.at[t.id]).sort((x, y) => (fv.includes(y.id) - fv.includes(x.id)) || x.name.localeCompare(y.name)).map(t => [t.id, (fv.includes(t.id) ? "★ " : "") + t.name + " (" + t.code + ")"]); }
 
 // ---------- Pages ----------
 const Pages = {};
@@ -188,7 +204,7 @@ Pages.home = () => {
       ${blow ? `<div class="tile"><b>${blow.margin}</b><span>biggest margin</span></div>` : ""}
       ${hi ? `<div class="tile"><b>${hi.as + hi.hs}</b><span>most combined points</span></div>` : ""}
     </div>
-    ${ups.length ? `<h3>Upsets</h3><div class="games">${ups.slice(0, 6).map(g => gameCard(g)).join("")}</div>` : ""}
+    ${ups.length ? `<h3>Upsets</h3><div class="games">${ups.slice(0, 6).map(g => gameCard(g, { strong: true })).join("")}</div>` : ""}
     <h3>Top matchups</h3><div class="games">${featured.slice(0, 12).map(g => gameCard(g)).join("")}</div>
     <p><a class="btn small" href="#/week?y=${y}&k=${k}">All ${wk.length} games</a></p>
   </div>
@@ -344,6 +360,26 @@ function pollChart(S, id, y) {
   </svg>`;
 }
 
+Pages.rivals = (q) => {
+  const S = stats(); const sort = q.get("s") || "even"; const opts = [["", "Pick a team"], ...teamOptions(S)];
+  const list = rivals().map(r => { const h = S.h2h(r.a, r.b); const n = h.games.length; const last = n ? h.games[n - 1] : null;
+    let st = 0, sw = null; for (let i = n - 1; i >= 0; i--) { const g = h.games[i]; const w = g.w; if (!w) break; if (sw == null) sw = w; if (w !== sw) break; st++; }
+    return { ...r, h, n, last, gap: n ? Math.abs(h.w - h.l) / n : null, st, sw }; });
+  const sorters = { even: (x, y) => (x.gap ?? 9) - (y.gap ?? 9) || y.n - x.n, lop: (x, y) => (y.gap ?? -1) - (x.gap ?? -1) || y.n - x.n, played: (x, y) => y.n - x.n, recent: (x, y) => (y.last ? y.last.y * 1000 + y.last.k : 0) - (x.last ? x.last.y * 1000 + x.last.k : 0) };
+  list.sort(sorters[sort] || sorters.even);
+  const card = r => { const { h } = r; const lead = h.w > h.l ? r.a : h.l > h.w ? r.b : null;
+    return `<div class="riv" data-go="#/h2h?a=${r.a}&b=${r.b}"><div class="r1"><span class="${lead === r.a ? "win" : ""}">${team(r.a)}</span><b class="num rs">${h.w}–${h.l}${h.t ? "–" + h.t : ""}</b><span class="${lead === r.b ? "win" : ""}">${team(r.b)}</span><button class="x" data-rm="${r.a}|${r.b}" title="Remove rivalry" aria-label="Remove rivalry">✕</button></div>
+      <div class="r2 tiny muted">${r.n ? `${r.n} meeting${r.n > 1 ? "s" : ""} · points ${h.pf}-${h.pa}${r.st > 1 ? ` · ${esc(T(r.sw).code)} won the last ${r.st}` : ""} · last: ${r.last.y} ${esc(r.last.label)}` : "Haven't played yet"}</div></div>`; };
+  return `<div class="box"><h2>Rivalries</h2>
+    <div class="row">${sel("ra", opts, q.get("ra") || "")}<span class="muted">vs</span>${sel("rb", opts, q.get("rb") || "")}<button class="btn small gold" id="addRiv">Add</button></div>
+    <p class="tiny muted">A team can be in as many rivalries as you like. You can also add one from any Compare page.</p></div>
+  ${list.length ? `<div class="box"><h2>Your rivalries (${list.length})</h2>${segBtns("s", [["even", "Most even"], ["lop", "Most lopsided"], ["played", "Most played"], ["recent", "Latest"]], sort)}<div style="margin-top:8px">${list.map(card).join("")}</div></div>` : `<div class="empty">No rivalries yet. Pick two teams above.</div>`}`;
+};
+Pages.rivals.after = (q) => { bindSeg("#/rivals"); bindParams("#/rivals");
+  const ad = $("#addRiv"); ad.addEventListener("click", async () => { const a = q.get("ra"), b = q.get("rb"); if (!a || !b || a === b) { toast("Pick two different teams."); return; } if (isRival(a, b)) { toast("Already a rivalry."); return; } await addRival(a, b); location.hash = "#/rivals?s=" + (q.get("s") || "even"); });
+  document.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", async e => { e.stopPropagation(); const [x, y] = b.dataset.rm.split("|"); if (!confirm(`Remove ${T(x).name} vs ${T(y).name}?`)) return; await removeRival(x, y); render(true); }));
+  document.querySelectorAll(".riv[data-go]").forEach(c => c.addEventListener("click", e => { if (e.target.closest("a,button")) return; location.hash = c.dataset.go; })); };
+
 Pages.h2h = (q) => {
   const S = stats(); const fv = favIds(); const ids = Object.values(App.teams).filter(t => t.active || S.at[t.id]).sort((x, y) => (fv.includes(y.id) - fv.includes(x.id)) || x.name.localeCompare(y.name));
   const a = q.get("a") || "", b = q.get("b") || "";
@@ -355,19 +391,42 @@ Pages.h2h = (q) => {
     const row = (lab, x, y, better) => `<tr><td class="n">${x}</td><td class="muted small" style="text-align:center">${lab}</td><td>${y}</td></tr>`;
     body = `<div class="box"><h2>Series</h2><div class="row" style="justify-content:center;gap:24px"><div style="text-align:center">${team(a)}<div class="big" style="font:28px var(--px)">${r.w}</div></div><div class="muted">${r.t ? r.t + " ties" : "vs"}</div><div style="text-align:center">${team(b)}<div style="font:28px var(--px)">${r.l}</div></div></div>
       <p class="small muted" style="text-align:center">Points: ${r.pf}-${r.pa} over ${r.games.length} meeting${r.games.length === 1 ? "" : "s"}</p>
-      ${r.games.length ? `<div class="games">${r.games.slice().reverse().map(g => gameCard(g)).join("")}</div>` : `<div class="empty">They haven't played yet.</div>`}</div>
+      ${r.games.length ? (() => {
+        const G2 = r.games; const won = id => G2.filter(g => g.w === id); const both = G2.filter(g => g.ar && g.hr).length, oneR = G2.filter(g => (g.ar || g.hr) && !(g.ar && g.hr)).length;
+        const ups = id => G2.filter(g => g.w === id && isUpset(g)).length; const post = G2.filter(g => g.post).length;
+        const marg = id => { const m = won(id).map(g => Math.abs(g.as - g.hs)); return m.length ? Math.max(...m) : null; };
+        const streak = id => { let best = 0, cur = 0; G2.forEach(g => { if (g.w === id) { cur++; best = Math.max(best, cur); } else cur = 0; }); return best; };
+        const avgM = (G2.reduce((s2, g) => s2 + Math.abs(g.as - g.hs), 0) / G2.length).toFixed(1);
+        const close = G2.filter(g => Math.abs(g.as - g.hs) <= 7).length;
+        const where = id => { const hm = G2.filter(g => !g.n && g.h === id), aw = G2.filter(g => !g.n && g.a === id), nu = G2.filter(g => g.n); const r2 = l => rec(l.filter(g => g.w === id).length, l.filter(g => g.w && g.w !== id).length); return `${r2(hm)} home · ${r2(aw)} away${nu.length ? " · " + r2(nu) + " neutral" : ""}`; };
+        const two = (lab, x, y) => `<tr><td class="n">${x}</td><td class="muted small" style="text-align:center">${lab}</td><td>${y}</td></tr>`;
+        return `<div class="tiles" style="margin:8px 0">
+          <div class="tile"><b>${G2.length}</b><span>meetings</span></div><div class="tile"><b>${both}</b><span>both ranked${oneR ? ` · ${oneR} one ranked` : ""}</span></div>
+          <div class="tile"><b>${post}</b><span>postseason</span></div><div class="tile"><b>${avgM}</b><span>avg margin · ${close} within 7</span></div></div>
+          <table class="small"><thead><tr><th class="n">${esc(T(a).code)}</th><th></th><th>${esc(T(b).code)}</th></tr></thead><tbody>
+          ${two("Upsets", ups(a), ups(b))}${two("Biggest win", marg(a) ?? "—", marg(b) ?? "—")}${two("Longest streak", streak(a), streak(b))}
+          ${two("Postseason wins", G2.filter(g => g.post && g.w === a).length, G2.filter(g => g.post && g.w === b).length)}</tbody></table>
+          <p class="tiny muted" style="text-align:center">${esc(T(a).code)}: ${where(a)}</p>`; })() : ""}
+      <div class="row" style="justify-content:center;margin:6px 0"><button class="btn small ${isRival(a, b) ? "gold" : ""}" id="rivB">${isRival(a, b) ? "★ Rivalry" : "☆ Mark as rivalry"}</button></div>
+      ${r.games.length ? `<details class="meets" ${r.games.length <= 5 ? "open" : ""}><summary>Previous meetings (${r.games.length})</summary>${r.games.slice().reverse().map(g => meetRow(g, a)).join("")}</details>` : `<div class="empty">They haven't played yet.</div>`}</div>
       <div class="box"><h2>Side by side</h2><table><tbody>
       ${row("All-time", rec(A.w || 0, A.l || 0), rec(B.w || 0, B.l || 0))}${row("Win %", pct(A.pct), pct(B.pct))}${row("Points per game", A.w + A.l ? ((A.pf / (A.w + A.l + A.tie)).toFixed(1)) : "—", B.w + B.l ? ((B.pf / (B.w + B.l + B.tie)).toFixed(1)) : "—")}
       ${row("Allowed per game", A.w + A.l ? ((A.pa / (A.w + A.l + A.tie)).toFixed(1)) : "—", B.w + B.l ? ((B.pa / (B.w + B.l + B.tie)).toFixed(1)) : "—")}${row("National titles", A.champs || 0, B.champs || 0)}${row("Conference titles", A.confTitles || 0, B.confTitles || 0)}${row("Bowl record", rec(A.bowlW || 0, A.bowlL || 0), rec(B.bowlW || 0, B.bowlL || 0))}${row("Playoff record", rec(A.poW || 0, A.poL || 0), rec(B.poW || 0, B.poL || 0))}${row("Weeks ranked", A.weeksRanked || 0, B.weeksRanked || 0)}${row("Weeks at #1", A.weeksTop || 0, B.weeksTop || 0)}
       </tbody></table></div>
-      ${common.length ? `<div class="box"><h2>Common opponents</h2><div class="scroll"><table><thead><tr><th class="n">${esc(T(a).code)}</th><th>Opponent</th><th class="n">${esc(T(b).code)}</th></tr></thead><tbody>${common.sort((x, y) => (y.a.n + y.b.n) - (x.a.n + x.b.n)).map(c => `<tr><td class="n">${rec(c.a.w, c.a.l, c.a.t)}</td><td>${team(c.id)}</td><td class="n">${rec(c.b.w, c.b.l, c.b.t)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
+      ${common.length ? (() => { const pc = o => (o.w + o.t / 2) / Math.max(1, o.n); let ea = 0, eb = 0; common.forEach(c => { if (pc(c.a) > pc(c.b)) ea++; else if (pc(c.b) > pc(c.a)) eb++; });
+        const bar = o => `<span class="cbar"><i class="w" style="width:${100 * o.w / Math.max(1, o.n)}%"></i><i class="l" style="width:${100 * o.l / Math.max(1, o.n)}%"></i></span>`;
+        return `<div class="box"><h2>Common opponents (${common.length})</h2>
+        <div class="co-head"><span>${team(a, { code: true })} <b class="w">${ea}</b></span><span class="muted tiny">better record vs</span><span><b class="w">${eb}</b> ${team(b, { code: true })}</span></div>
+        ${common.sort((x, y) => (y.a.n + y.b.n) - (x.a.n + x.b.n)).map(c => { const da = pc(c.a), db2 = pc(c.b);
+          return `<div class="co" onclick="location.hash='#/team/${c.id}'"><div class="side ${da > db2 ? "edge" : ""}"><b>${rec(c.a.w, c.a.l, c.a.t)}</b>${bar(c.a)}<span class="tiny muted">${c.a.pf}-${c.a.pa}</span></div><div class="mid">${team(c.id)}</div><div class="side r ${db2 > da ? "edge" : ""}"><b>${rec(c.b.w, c.b.l, c.b.t)}</b>${bar(c.b)}<span class="tiny muted">${c.b.pf}-${c.b.pa}</span></div></div>`; }).join("")}</div>`; })() : ""}`;
   } else if (a) {
     const S2 = S.opponents(a).sort((x, y) => y.n - x.n);
-    body = `<div class="box"><h2>${esc(T(a).name)}'s rivals</h2><p class="small muted">Pick a second team, or tap an opponent.</p><table><tbody>${S2.slice(0, 20).map(o => `<tr class="link" onclick="location.hash='#/h2h?a=${a}&b=${o.id}'"><td>${team(o.id)}</td><td class="n">${o.n} games</td><td class="n">${rec(o.w, o.l, o.t)}</td></tr>`).join("")}</tbody></table></div>`;
+    const mine = rivals().filter(r => r.a === a || r.b === a).map(r => r.a === a ? r.b : r.a);
+    body = (mine.length ? `<div class="box"><h2>Your rivalries</h2><table><tbody>${mine.map(o => { const h = S.h2h(a, o); return `<tr class="link" onclick="location.hash='#/h2h?a=${a}&b=${o}'"><td>${team(o)}</td><td class="n">${h.games.length} games</td><td class="n">${rec(h.w, h.l, h.t)}</td></tr>`; }).join("")}</tbody></table></div>` : "") + `<div class="box"><h2>Most played</h2><p class="small muted">Pick a second team, or tap an opponent.</p><table><tbody>${S2.slice(0, 20).map(o => `<tr class="link" onclick="location.hash='#/h2h?a=${a}&b=${o.id}'"><td>${team(o.id)}</td><td class="n">${o.n} games</td><td class="n">${rec(o.w, o.l, o.t)}</td></tr>`).join("")}</tbody></table></div>`;
   }
   return `<div class="box"><h2>Compare</h2><div class="row">${sel("a", opts, a)}<span class="muted">vs</span>${sel("b", opts, b)}</div></div>${body}`;
 };
-Pages.h2h.after = () => bindParams("#/h2h");
+Pages.h2h.after = (q) => { bindParams("#/h2h"); const rb = $("#rivB"); if (rb) rb.addEventListener("click", async () => { const a = q.get("a"), b = q.get("b"); if (isRival(a, b)) await removeRival(a, b); else await addRival(a, b); render(true); }); };
 
 Pages.polls = (q) => {
   const S = stats(); const ys = [...new Set([...Object.keys(S.rankKeys).map(Number), ...S.years.filter(y => S.myKeys(y).length)])].sort((a, b) => b - a);
@@ -645,7 +704,7 @@ Pages.data.after = () => {
 };
 
 // ---------- Router ----------
-const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/records", "Records"], ["#/h2h", "Compare"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
+const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/records", "Records"], ["#/h2h", "Compare"], ["#/rivals", "Rivals"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
 function render(keepScroll) {
   const h = location.hash || "#/"; const [path, qs] = h.split("?"); const q = new URLSearchParams(qs || "");
   const parts = path.replace(/^#\/?/, "").split("/"); const name = parts[0] || "home"; const arg = parts[1];
