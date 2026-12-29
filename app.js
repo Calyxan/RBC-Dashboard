@@ -306,6 +306,8 @@ Pages.team = (q, id) => {
     ${st.current ? `<div class="tile"><b class="${st.current.r === "w" ? "w" : "l"}">${st.current.n}${st.current.r.toUpperCase()}</b><span>current streak</span></div>` : ""}
     <div class="tile"><b>${st.longestW.length}</b><span>longest win streak</span></div>
   </div>` : `<div class="empty">No games yet.</div>`}
+  ${(() => { const rv = rivals().filter(r => r.a === id || r.b === id).map(r => r.a === id ? r.b : r.a); if (!rv.length) return "";
+    return `<div class="box"><h2>Rivals</h2><table><tbody>${rv.map(o => { const h = S.h2h(id, o); return `<tr class="link" onclick="location.hash='#/h2h?a=${id}&b=${o}'"><td>${team(o)}</td><td class="n ${h.w > h.l ? "w" : h.l > h.w ? "l" : ""}">${h.games.length ? rec(h.w, h.l, h.t) : '<span class="muted small">not played</span>'}</td></tr>`; }).join("")}</tbody></table></div>`; })()}
   ${seasons.length ? `<div class="box"><h2>Seasons</h2><div class="scroll"><table><thead><tr><th>Year</th><th class="n">W-L</th><th class="n">Conf</th><th class="n hide-sm">PF-PA</th><th class="n">Final</th><th class="n">Rating</th><th class="n hide-sm">SOS</th><th>Postseason</th></tr></thead><tbody>
     ${seasons.map(r => `<tr class="link ${r.y === y ? "hl" : ""}" onclick="location.hash='#/team/${id}?y=${r.y}'"><td>${r.y}</td><td class="n">${rec(r.w, r.l, r.tie)}</td><td class="n">${rec(r.cw, r.cl)}</td><td class="n hide-sm">${r.pf}-${r.pa}</td><td class="n rk">${r.finalRank ? "#" + r.finalRank : ""}</td><td class="n">${f1(r.rt)}</td><td class="n hide-sm">${f1(r.sos)}</td><td class="small">${[r.confChamp ? "Conf champs" : "", postShort(r) === "Conf champs" ? "" : postShort(r)].filter(Boolean).join(" · ")}</td></tr>`).join("")}
   </tbody></table></div></div>` : ""}
@@ -413,12 +415,8 @@ Pages.h2h = (q) => {
       ${row("All-time", rec(A.w || 0, A.l || 0), rec(B.w || 0, B.l || 0))}${row("Win %", pct(A.pct), pct(B.pct))}${row("Points per game", A.w + A.l ? ((A.pf / (A.w + A.l + A.tie)).toFixed(1)) : "—", B.w + B.l ? ((B.pf / (B.w + B.l + B.tie)).toFixed(1)) : "—")}
       ${row("Allowed per game", A.w + A.l ? ((A.pa / (A.w + A.l + A.tie)).toFixed(1)) : "—", B.w + B.l ? ((B.pa / (B.w + B.l + B.tie)).toFixed(1)) : "—")}${row("National titles", A.champs || 0, B.champs || 0)}${row("Conference titles", A.confTitles || 0, B.confTitles || 0)}${row("Bowl record", rec(A.bowlW || 0, A.bowlL || 0), rec(B.bowlW || 0, B.bowlL || 0))}${row("Playoff record", rec(A.poW || 0, A.poL || 0), rec(B.poW || 0, B.poL || 0))}${row("Weeks ranked", A.weeksRanked || 0, B.weeksRanked || 0)}${row("Weeks at #1", A.weeksTop || 0, B.weeksTop || 0)}
       </tbody></table></div>
-      ${common.length ? (() => { const pc = o => (o.w + o.t / 2) / Math.max(1, o.n); let ea = 0, eb = 0; common.forEach(c => { if (pc(c.a) > pc(c.b)) ea++; else if (pc(c.b) > pc(c.a)) eb++; });
-        const bar = o => `<span class="cbar"><i class="w" style="width:${100 * o.w / Math.max(1, o.n)}%"></i><i class="l" style="width:${100 * o.l / Math.max(1, o.n)}%"></i></span>`;
-        return `<div class="box"><h2>Common opponents (${common.length})</h2>
-        <div class="co-head"><span>${team(a, { code: true })} <b class="w">${ea}</b></span><span class="muted tiny">better record vs</span><span><b class="w">${eb}</b> ${team(b, { code: true })}</span></div>
-        ${common.sort((x, y) => (y.a.n + y.b.n) - (x.a.n + x.b.n)).map(c => { const da = pc(c.a), db2 = pc(c.b);
-          return `<div class="co" onclick="location.hash='#/team/${c.id}'"><div class="side ${da > db2 ? "edge" : ""}"><b>${rec(c.a.w, c.a.l, c.a.t)}</b>${bar(c.a)}<span class="tiny muted">${c.a.pf}-${c.a.pa}</span></div><div class="mid">${team(c.id)}</div><div class="side r ${db2 > da ? "edge" : ""}"><b>${rec(c.b.w, c.b.l, c.b.t)}</b>${bar(c.b)}<span class="tiny muted">${c.b.pf}-${c.b.pa}</span></div></div>`; }).join("")}</div>`; })() : ""}`;
+      ${common.length ? `<div class="box"><h2>Common opponents</h2><table class="cotab"><thead><tr><th class="n">${team(a, { code: true })}</th><th class="c">Opponent</th><th>${team(b, { code: true })}</th></tr></thead><tbody>
+        ${common.sort((x, y) => (y.a.n + y.b.n) - (x.a.n + x.b.n)).map(c => `<tr class="link" onclick="location.hash='#/team/${c.id}'"><td class="n">${rec(c.a.w, c.a.l, c.a.t)}</td><td class="c">${team(c.id)}</td><td>${rec(c.b.w, c.b.l, c.b.t)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   } else if (a) {
     const S2 = S.opponents(a).sort((x, y) => y.n - x.n);
     const mine = rivals().filter(r => r.a === a || r.b === a).map(r => r.a === a ? r.b : r.a);
