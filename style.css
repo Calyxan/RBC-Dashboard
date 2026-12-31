@@ -116,3 +116,9 @@ details.meets>summary{font:12px var(--px);color:var(--gold2);cursor:pointer;marg
 .riv .r2{margin-top:3px}
 .meet .m2 .sc2{font-weight:400;opacity:.7}.meet .m2 .win .sc2{font-weight:700;opacity:1}.meet .m2>span:not(.win){opacity:.85}
 .cotab th,.cotab td{padding:8px 6px;text-align:center!important;font-variant-numeric:tabular-nums}.cotab th .team{font:11px var(--px)}.cotab td:first-child,.cotab td:last-child{width:26%;font-size:15px}
+.rv-add .row{margin:6px 0}.rv-add input.tf{flex:1;min-width:0;max-width:260px}
+.rl{display:flex;align-items:center;gap:6px;border-top:1px solid var(--bg3);padding:7px 2px;cursor:pointer;min-width:0}
+.rl:first-of-type{border-top:0}.rl .ta,.rl .tb{flex:1;min-width:0;overflow:hidden}.rl .tb{display:flex;justify-content:flex-end}
+.rl .win{font-weight:700}.rl .rs{font:13px var(--px);flex:none;padding:0 4px}
+.rl .ctl{display:flex;gap:2px;flex:none}.rl .ctl button{border:1px solid var(--bg3);background:var(--bg2);font:10px var(--px);padding:3px 5px;cursor:pointer}
+.rl .ctl button.on{background:var(--gold)}
