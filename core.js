@@ -502,6 +502,10 @@
       const o = { ...g, i, k, conf: g.ph === "R" && confOf(g.y, g.a) === confOf(g.y, g.h) && confOf(g.y, g.a) !== "Independent", ar: rankBefore(g.y, k, g.a), hr: rankBefore(g.y, k, g.h), margin: Math.abs(g.as - g.hs) };
       o.w = g.as > g.hs ? g.a : g.hs > g.as ? g.h : null; o.l = o.w === g.a ? g.h : o.w === g.h ? g.a : null;
       o.cross = levelOf(g.y, g.a) !== levelOf(g.y, g.h);
+      // Season End week 1 is conference championship week: a game there between two teams of the same conference
+      // is that conference's title game. Later Season End games (Army-Navy, SWAC-MEAC) and cross-conference ones
+      // are special games, not titles.
+      if (g.ph === "S") { const same = confOf(g.y, g.a) === confOf(g.y, g.h) && confOf(g.y, g.a) !== "Independent"; o.t = g.wk === 1 && same ? "conf" : "special"; }
       // "MAJOR CHAMPS" / "MINOR CHAMPS" is the national final even if that season's bracket page is missing.
       if (g.ph === "P" && /CHAMP/i.test(g.ti || "")) { o.t = "po"; o.lv = /MINOR/i.test(g.ti) ? "FCS" : /MAJOR/i.test(g.ti) ? "FBS" : (g.lv || levelOf(g.y, g.a)); }
       return o;
@@ -530,7 +534,7 @@
         if (fin && fin.w) S.champs[y] = { ...(S.champs[y] || {}), [lv]: { t: fin.w, g: fin } };
       }
     }
-    G.forEach(g => { g.label = g.t === "reg" ? weekLabel(g.ph, g.wk, true) : g.t === "conf" ? "Conf. title" : g.t === "po" ? (g.round || "Playoff") : g.t === "bowl" ? (g.ti || "Bowl") : weekLabel(g.ph, g.wk, true); g.post = g.t !== "reg"; });
+    G.forEach(g => { g.label = g.t === "reg" ? weekLabel(g.ph, g.wk, true) : g.t === "conf" ? "Conf. title" : g.t === "special" ? (g.ti || "Special game") : g.t === "po" ? (g.round || "Playoff") : g.t === "bowl" ? (g.ti || "Bowl") : weekLabel(g.ph, g.wk, true); g.post = g.t !== "reg"; });
     // ---- Brackets: the real one rebuilt from the bracket pages' layout, or a projection from the poll ----
     const RNb = { FBS: ["First round", "Quarterfinal", "Semifinal", "Final"], FCS: ["First round", "Second round", "Quarterfinal", "Semifinal", "Final"] };
     function nodeWinner(n) { return n.winner || null; }

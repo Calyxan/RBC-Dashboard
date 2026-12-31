@@ -481,7 +481,7 @@ Pages.post = (q) => {
   const y = +(q.get("y") || yrs[0]); const gs = S.games.filter(g => g.y === y && g.post);
   let view = q.get("v"); if (!view) { try { view = localStorage.getItem("postView") || "list"; } catch (e) { view = "list"; } }
   const blv = q.get("lv") || "FBS";
-  const conf = gs.filter(g => g.t === "conf"); const bowls = gs.filter(g => g.t === "bowl");
+  const conf = gs.filter(g => g.t === "conf"); const bowls = gs.filter(g => g.t === "bowl"); const special = gs.filter(g => g.t === "special");
   const po = lv => gs.filter(g => g.t === "po" && (g.lv || S.levelOf(y, g.a)) === lv);
   const rounds = lv => { const by = {}; po(lv).forEach(g => (by[g.round || "Playoff"] = by[g.round || "Playoff"] || []).push(g)); return Object.entries(by).sort((a, b) => (a[1][0].ri || 0) - (b[1][0].ri || 0)); };
   const champ = lv => S.champs[y] && S.champs[y][lv];
@@ -507,6 +507,7 @@ Pages.post = (q) => {
   return head + (upNext ? `<div class="box"><h2>Up next</h2>${upNext}</div>` : "") + (proj ? `<div class="box"><h2>Projected playoff</h2><p class="small muted">From the game's latest poll: the top ${12} FBS and top 24 FCS teams, top seeds on a bye. The real field can differ (conference champions get automatic spots).</p>${proj}</div>` : "") + `
   ${["FBS", "FCS"].map(lv => po(lv).length ? `<div class="box"><h2>${lv} playoff</h2>${rounds(lv).map(([r, list]) => `<h3>${esc(r)}</h3><div class="games">${list.map(g => gameCard(g)).join("")}</div>`).join("")}</div>` : "").join("")}
   ${conf.length ? `<div class="box"><h2>Conference championships</h2><div class="games">${conf.map(g => gameCard(g)).join("")}</div></div>` : ""}
+  ${special.length ? `<div class="box"><h2>Special games</h2><div class="games">${special.map(g => gameCard(g)).join("")}</div></div>` : ""}
   ${bowls.length ? `<div class="box"><h2>Bowls</h2><div class="games">${bowls.map(g => gameCard(g)).join("")}</div></div>` : ""}
   ${!gs.length && !proj ? `<div class="empty">No postseason games for ${y} yet.</div>` : ""}
   ${champsBox(S)}`;
