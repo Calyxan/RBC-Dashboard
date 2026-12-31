@@ -502,6 +502,8 @@
       const o = { ...g, i, k, conf: g.ph === "R" && confOf(g.y, g.a) === confOf(g.y, g.h) && confOf(g.y, g.a) !== "Independent", ar: rankBefore(g.y, k, g.a), hr: rankBefore(g.y, k, g.h), margin: Math.abs(g.as - g.hs) };
       o.w = g.as > g.hs ? g.a : g.hs > g.as ? g.h : null; o.l = o.w === g.a ? g.h : o.w === g.h ? g.a : null;
       o.cross = levelOf(g.y, g.a) !== levelOf(g.y, g.h);
+      // "MAJOR CHAMPS" / "MINOR CHAMPS" is the national final even if that season's bracket page is missing.
+      if (g.ph === "P" && /CHAMP/i.test(g.ti || "")) { o.t = "po"; o.lv = /MINOR/i.test(g.ti) ? "FCS" : /MAJOR/i.test(g.ti) ? "FBS" : (g.lv || levelOf(g.y, g.a)); }
       return o;
     });
     S.games = G;
