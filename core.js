@@ -447,6 +447,15 @@
   // Fix postseason weeks saved under the following year (the late-postseason pages are dated a year ahead).
   function fixPostseasonYears(db) {
     let moved = 0; const ys = [...new Set(db.games.map(g => g.y))];
+    // A season's playoffs can't start at week 4+: late postseason games in a year with no early postseason weeks
+    // belong to the year before, when that year's postseason has started (dated a year ahead on screen).
+    for (const y of ys) {
+      const early = db.games.some(g => g.y === y && g.ph === "P" && g.wk <= 2), prevEarly = db.games.some(g => g.y === y - 1 && g.ph === "P" && g.wk <= 2);
+      if (early || !prevEarly) continue;
+      const brT = new Set(Object.values(((db.brackets || {})[y - 1]) || {}).flatMap(b => b.teams || []));
+      for (const g of db.games) if (g.y === y && g.ph === "P" && g.wk >= 3 && (brT.size ? brT.has(g.a) && brT.has(g.h) : !db.games.some(x => x.y === y - 1 && x.ph === "P" && x.wk === g.wk))) { g.y = y - 1; moved++; }
+      db.batches.forEach(b => { if (b.y === y && b.k >= 203 && !db.games.some(g => g.b === b.id && g.y === y)) b.y = y - 1; });
+    }
     for (const y of ys) {
       if (db.games.some(g => g.y === y && g.ph !== "P")) continue; // year has its own regular season: leave it
       if (!db.games.some(g => g.y === y - 1 && g.ph === "R")) continue;
@@ -578,6 +587,13 @@
       const t = finishTree(level, lv, y, "projected"); t.after = k; t.seeds = Object.fromEntries(poll.slice(0, N).map(r => [r.t, r.r])); return t;
     }
     S.bracket = (y, lv) => { const br = ((db.brackets || {})[y] || {})[lv]; if (br && br.layout && br.layout.pages.length) { try { return fromLayout(br.layout, lv, y); } catch (e) { console.error(e); } } return projected(y, lv); };
+    // Where the bracket's shape is known, it decides each playoff game's round and the champion.
+    for (const y of S.years) for (const lv of ["FBS", "FCS"]) {
+      const br = ((db.brackets || {})[y] || {})[lv]; if (!br || !br.layout) continue;
+      let t; try { t = S.bracket(y, lv); } catch (e) { continue; } if (!t || t.mode !== "actual") continue;
+      t.rounds.forEach(r => r.nodes.forEach(n => { const g = n.game; if (!g) return; g.t = "po"; g.round = n.round; g.lastRound = n === t.root; g.label = g.round; g.post = true; }));
+      if (t.champion && t.root && t.root.game) S.champs[y] = { ...(S.champs[y] || {}), [lv]: { t: t.champion, g: t.root.game } };
+    }
     // Per team per season
     const ts = {};
     const row = (id, y) => { const k = id + "|" + y; return ts[k] = ts[k] || { id, y, w: 0, l: 0, tie: 0, pf: 0, pa: 0, cw: 0, cl: 0, hw: 0, hl: 0, aw: 0, al: 0, nw: 0, nl: 0, pw: 0, pl: 0, games: [], confChamp: false, bowl: null, playoff: null, champ: false }; };

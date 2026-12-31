@@ -759,6 +759,7 @@ function bindReview() {
       if (b.ranks) for (const tab in b.ranks) b.ranks[tab].forEach(r => { if (r.t && r.name && Core.norm(r.name) !== Core.norm(T(r.t).name)) alias(r.t, r.name, "names"); });
       const res = Core.commit(App.db, App.teams, b); added += res.added; replaced += res.replaced;
     }
+    try { Core.fixPostseasonYears(App.db); } catch (e) { console.error(e); }
     await save(); const n = M.batches.length; App.pending = null;
     toast(`Saved ${n} week${n > 1 ? "s" : ""} (${[...new Set(M.batches.map(b => b.year))].join(", ")}): ${added} new games${replaced ? ", " + replaced + " replaced" : ""}.`); location.hash = "#/";
   });
