@@ -513,35 +513,126 @@ Pages.post = (q) => {
 };
 Pages.post.after = (q) => { bindParams("#/post"); bindSeg("#/post"); const v = q.get("v"); if (v) { try { localStorage.setItem("postView", v); } catch (e) {} } };
 
-Pages.records = (q) => {
+// ---------- Stats (replaces Records): Leaders · Games · Teams · Conferences · Seasons ----------
+Pages.records = (q) => { location.replace("#/stats" + (q.toString() ? "?" + q.toString() : "")); return ""; };
+Pages.stats = (q) => {
   const S = stats(); if (!S.games.length) return noData();
-  const lv = q.get("lv") || "All"; const okG = g => lv === "All" || (S.levelOf(g.y, g.a) === lv && S.levelOf(g.y, g.h) === lv);
-  const G = S.games.filter(okG); const seasons = Object.values(S.ts).filter(r => lv === "All" || r.level === lv);
-  const progs = Object.values(S.at).filter(a => lv === "All" || T(a.id).level === lv);
+  const tab = q.get("t") || "lead", lv = q.get("lv") || "All", yv = q.get("y") || "all";
+  const Y = yv === "all" ? null : +yv;
+  const inLv = (y, id) => lv === "All" || S.levelOf(y, id) === lv;
+  const G = S.games.filter(g => (!Y || g.y === Y) && (lv === "All" || (inLv(g.y, g.a) && inLv(g.y, g.h))));
+  const seasons = Object.values(S.ts).filter(r => (!Y || r.y === Y) && (lv === "All" || r.level === lv));
   const top = (arr, f, n) => arr.slice().sort(f).slice(0, n || 10);
   const gl = g => `${team(g.w || g.a)} ${Math.max(g.as, g.hs)}-${Math.min(g.as, g.hs)} ${team(g.l || g.h)} <span class="muted small">${g.y} ${esc(g.label)}</span>`;
-  const list = (title, rows) => `<div class="box"><h2>${title}</h2>${rows.length ? `<table><tbody>${rows.join("")}</tbody></table>` : `<div class="empty">—</div>`}</div>`;
-  const allStreaks = Object.values(App.teams).map(t => ({ t, s: S.streaks(t.id) })).filter(x => S.at[x.t.id]);
-  const ups = G.filter(g => g.w && (g.w === g.a ? g.hr : g.ar)).map(g => ({ g, d: upsetSize(g) })).filter(x => x.d > 0);
-  return `<div class="box"><h2>Records</h2>${segBtns("lv", [["All", "All"], ["FBS", "FBS only"], ["FCS", "FCS only"]], lv)}</div>
-  <div class="grid g2">
-  ${list("Biggest wins", top(G, (a, b) => b.margin - a.margin).map(g => `<tr><td class="n">${g.margin}</td><td>${gl(g)}</td></tr>`))}
-  ${list("Highest scoring", top(G, (a, b) => (b.as + b.hs) - (a.as + a.hs)).map(g => `<tr><td class="n">${g.as + g.hs}</td><td>${gl(g)}</td></tr>`))}
-  ${list("Biggest upsets", top(ups, (a, b) => b.d - a.d).map(x => `<tr><td class="n">${x.d >= 26 ? "UR" : x.d}</td><td>${gl(x.g)} <span class="small">beat #${x.g.w === x.g.a ? x.g.hr : x.g.ar}</span></td></tr>`))}
-  ${list("Best seasons", top(seasons.filter(r => r.w + r.l >= 8), (a, b) => b.pct - a.pct || b.w - a.w || (b.rt || 0) - (a.rt || 0)).map(r => `<tr><td>${r.y}</td><td>${team(r.id)}</td><td class="n">${rec(r.w, r.l)}</td><td class="small">${postShort(r)}</td></tr>`))}
-  ${list("Highest season ratings", top(seasons.filter(r => r.rt != null), (a, b) => b.rt - a.rt).map(r => `<tr><td>${r.y}</td><td>${team(r.id)}</td><td class="n">${f1(r.rt)}</td><td class="n">${rec(r.w, r.l)}</td></tr>`))}
-  ${list("Most points in a season", top(seasons, (a, b) => b.pf - a.pf).map(r => `<tr><td>${r.y}</td><td>${team(r.id)}</td><td class="n">${r.pf}</td><td class="n small muted">${(r.pf / Math.max(1, r.w + r.l + r.tie)).toFixed(1)} ppg</td></tr>`))}
-  ${list("Best defenses (season)", top(seasons.filter(r => r.w + r.l >= 8), (a, b) => a.pa / (a.w + a.l + a.tie) - b.pa / (b.w + b.l + b.tie)).map(r => `<tr><td>${r.y}</td><td>${team(r.id)}</td><td class="n">${(r.pa / (r.w + r.l + r.tie)).toFixed(1)} ppg</td></tr>`))}
-  ${list("Longest win streaks", top(allStreaks.filter(x => x.s.longestW.length), (a, b) => b.s.longestW.length - a.s.longestW.length).map(x => `<tr><td class="n">${x.s.longestW.length}</td><td>${team(x.t.id)}</td><td>${streakSpan(x.s.longestW)}</td></tr>`))}
-  ${list("Longest losing streaks", top(allStreaks.filter(x => x.s.longestL.length), (a, b) => b.s.longestL.length - a.s.longestL.length).map(x => `<tr><td class="n">${x.s.longestL.length}</td><td>${team(x.t.id)}</td><td>${streakSpan(x.s.longestL)}</td></tr>`))}
-  ${list("Best all-time win %", top(progs.filter(a => a.w + a.l >= 10), (a, b) => b.pct - a.pct).map(a => `<tr><td>${team(a.id)}</td><td class="n">${rec(a.w, a.l)}</td><td class="n">${pct(a.pct)}</td></tr>`))}
-  ${list("Most national titles", top(progs.filter(a => a.champs), (a, b) => b.champs - a.champs).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.champs}</td></tr>`))}
-  ${list("Most conference titles", top(progs.filter(a => a.confTitles), (a, b) => b.confTitles - a.confTitles).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.confTitles}</td></tr>`))}
-  ${list("Most weeks at #1", top(progs.filter(a => a.weeksTop), (a, b) => b.weeksTop - a.weeksTop).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.weeksTop}</td></tr>`))}
-  ${list("Shutouts", top(G.filter(g => Math.min(g.as, g.hs) === 0), (a, b) => b.margin - a.margin, 12).map(g => `<tr><td>${gl(g)}</td></tr>`))}
-  </div>`;
+  const list = (title, rows, note) => `<div class="box"><h2>${title}</h2>${note ? `<p class="tiny muted">${note}</p>` : ""}${rows.length ? `<table><tbody>${rows.join("")}</tbody></table>` : `<div class="empty">—</div>`}</div>`;
+  const gp = r => Math.max(1, r.w + r.l + (r.tie || 0));
+  const tabs = segBtns("t", [["lead", "Leaders"], ["games", "Games"], ["teams", "Teams"], ["conf", "Conferences"], ["years", "Seasons"]], tab);
+  const filters = `<div class="row" style="margin-top:8px">${sel("y", [["all", "All seasons"], ...S.years.slice().reverse().map(x => [x, x])], yv)}${segBtns("lv", [["All", "All"], ["FBS", "FBS"], ["FCS", "FCS"]], lv)}</div>`;
+  const head = `<div class="box"><h2>Stats</h2><div class="scroll">${tabs}</div>${tab === "years" ? "" : filters}</div>`;
+  let body = "";
+
+  if (tab === "lead") {
+    const progs = Y ? seasons.map(r => ({ ...r, champs: r.champ ? 1 : 0, confTitles: r.confChamp ? 1 : 0 })) : Object.values(S.at).filter(a => lv === "All" || T(a.id).level === lv);
+    const allStreaks = Object.values(App.teams).map(t => ({ t, s: S.streaks(t.id) })).filter(x => S.at[x.t.id] && (lv === "All" || x.t.level === lv));
+    const yr = r => `<td class="muted small">${r.y}</td>`;
+    body = `<div class="grid g2">
+    ${list("Best seasons", top(seasons.filter(r => r.w + r.l >= 8), (a, b) => b.pct - a.pct || b.w - a.w || (b.rt || 0) - (a.rt || 0)).map(r => `<tr>${yr(r)}<td>${team(r.id)}</td><td class="n">${rec(r.w, r.l)}</td><td class="small">${postShort(r)}</td></tr>`))}
+    ${list("Highest ratings", top(seasons.filter(r => r.rt != null), (a, b) => b.rt - a.rt).map(r => `<tr>${yr(r)}<td>${team(r.id)}</td><td class="n">${f1(r.rt)}</td><td class="n">${rec(r.w, r.l)}</td></tr>`), "Schedule-adjusted margin per game.")}
+    ${list("Toughest schedules", top(seasons.filter(r => r.sos != null && r.w + r.l >= 8), (a, b) => b.sos - a.sos).map(r => `<tr>${yr(r)}<td>${team(r.id)}</td><td class="n">${f1(r.sos)}</td><td class="n">${rec(r.w, r.l)}</td></tr>`), "Average rating of opponents.")}
+    ${list("Best offenses", top(seasons.filter(r => r.w + r.l >= 8), (a, b) => b.pf / gp(b) - a.pf / gp(a)).map(r => `<tr>${yr(r)}<td>${team(r.id)}</td><td class="n">${(r.pf / gp(r)).toFixed(1)}</td><td class="n small muted">${r.pf} pts</td></tr>`), "Points per game, one season.")}
+    ${list("Best defenses", top(seasons.filter(r => r.w + r.l >= 8), (a, b) => a.pa / gp(a) - b.pa / gp(b)).map(r => `<tr>${yr(r)}<td>${team(r.id)}</td><td class="n">${(r.pa / gp(r)).toFixed(1)}</td><td class="n small muted">${r.pa} allowed</td></tr>`), "Points allowed per game, one season.")}
+    ${list("Best point differential", top(seasons, (a, b) => (b.pf - b.pa) - (a.pf - a.pa)).map(r => `<tr>${yr(r)}<td>${team(r.id)}</td><td class="n">${sgn(r.pf - r.pa)}</td><td class="n">${rec(r.w, r.l)}</td></tr>`))}
+    ${Y ? "" : list("Best all-time win %", top(progs.filter(a => a.w + a.l >= 10), (a, b) => b.pct - a.pct).map(a => `<tr><td>${team(a.id)}</td><td class="n">${rec(a.w, a.l)}</td><td class="n">${pct(a.pct)}</td></tr>`))}
+    ${Y ? "" : list("Most wins", top(progs, (a, b) => b.w - a.w).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.w}</td><td class="n small muted">${rec(a.w, a.l)}</td></tr>`))}
+    ${Y ? "" : list("Most national titles", top(progs.filter(a => a.champs), (a, b) => b.champs - a.champs).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.champs}</td></tr>`))}
+    ${Y ? "" : list("Most conference titles", top(progs.filter(a => a.confTitles), (a, b) => b.confTitles - a.confTitles).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.confTitles}</td></tr>`))}
+    ${list("Most weeks at #1", top(progs.filter(a => a.weeksTop), (a, b) => b.weeksTop - a.weeksTop).map(a => `<tr>${Y ? "" : ""}<td>${team(a.id)}</td><td class="n">${a.weeksTop}</td></tr>`))}
+    ${list("Most weeks ranked", top(progs.filter(a => a.weeksRanked), (a, b) => b.weeksRanked - a.weeksRanked).map(a => `<tr><td>${team(a.id)}</td><td class="n">${a.weeksRanked}</td></tr>`))}
+    ${Y ? "" : list("Longest win streaks", top(allStreaks.filter(x => x.s.longestW.length), (a, b) => b.s.longestW.length - a.s.longestW.length).map(x => `<tr><td class="n">${x.s.longestW.length}</td><td>${team(x.t.id)}</td><td>${streakSpan(x.s.longestW)}</td></tr>`))}
+    ${Y ? "" : list("Longest losing streaks", top(allStreaks.filter(x => x.s.longestL.length), (a, b) => b.s.longestL.length - a.s.longestL.length).map(x => `<tr><td class="n">${x.s.longestL.length}</td><td>${team(x.t.id)}</td><td>${streakSpan(x.s.longestL)}</td></tr>`))}
+    </div>`;
+  }
+
+  if (tab === "games") {
+    const ups = G.filter(g => g.w && (g.w === g.a ? g.hr : g.ar)).map(g => ({ g, d: upsetSize(g) })).filter(x => x.d > 0);
+    const lose = g => Math.min(g.as, g.hs), win = g => Math.max(g.as, g.hs);
+    const decided = G.filter(g => g.as !== g.hs);
+    body = `<div class="grid g2">
+    ${list("Biggest wins", top(G, (a, b) => b.margin - a.margin).map(g => `<tr><td class="n">${g.margin}</td><td>${gl(g)}</td></tr>`))}
+    ${list("Highest scoring", top(G, (a, b) => (b.as + b.hs) - (a.as + a.hs)).map(g => `<tr><td class="n">${g.as + g.hs}</td><td>${gl(g)}</td></tr>`))}
+    ${list("Most points by one team", top(G, (a, b) => win(b) - win(a)).map(g => `<tr><td class="n">${win(g)}</td><td>${gl(g)}</td></tr>`))}
+    ${list("Most points in a loss", top(decided, (a, b) => lose(b) - lose(a)).map(g => `<tr><td class="n">${lose(g)}</td><td>${gl(g)}</td></tr>`))}
+    ${list("Fewest points in a win", top(decided, (a, b) => win(a) - win(b)).map(g => `<tr><td class="n">${win(g)}</td><td>${gl(g)}</td></tr>`))}
+    ${list("Lowest scoring", top(G, (a, b) => (a.as + a.hs) - (b.as + b.hs)).map(g => `<tr><td class="n">${g.as + g.hs}</td><td>${gl(g)}</td></tr>`))}
+    ${list("Biggest upsets", top(ups, (a, b) => b.d - a.d).map(x => `<tr><td class="n">${x.d >= 26 ? "UR" : x.d}</td><td>${gl(x.g)} <span class="small">beat #${x.g.w === x.g.a ? x.g.hr : x.g.ar}</span></td></tr>`), "Spots between the two teams in the game's poll (UR = winner unranked).")}
+    ${list("Top-10 matchups", top(G.filter(g => g.ar && g.hr && g.ar <= 10 && g.hr <= 10), (a, b) => (a.ar + a.hr) - (b.ar + b.hr), 12).map(g => `<tr><td class="small rk">#${Math.min(g.ar, g.hr)} v #${Math.max(g.ar, g.hr)}</td><td>${gl(g)}</td></tr>`))}
+    ${list("FCS wins over FBS", top(G.filter(g => g.w && S.levelOf(g.y, g.w) === "FCS" && S.levelOf(g.y, g.l) === "FBS"), (a, b) => b.margin - a.margin, 12).map(g => `<tr><td>${gl(g)}</td></tr>`))}
+    ${list("Shutouts", top(G.filter(g => Math.min(g.as, g.hs) === 0), (a, b) => b.margin - a.margin, 12).map(g => `<tr><td>${gl(g)}</td></tr>`))}
+    </div>`;
+  }
+
+  if (tab === "teams") {
+    const cf = q.get("c") || "";
+    let rows = Y ? seasons.map(r => ({ id: r.id, w: r.w, l: r.l, t: r.tie, pf: r.pf, pa: r.pa, rt: r.rt, sos: r.sos, wr: r.weeksRanked || 0, conf: r.conf, fr: r.finalRank }))
+      : Object.values(S.at).filter(a => lv === "All" || T(a.id).level === lv).map(a => { const ss = Object.values(S.ts).filter(r => r.id === a.id && r.rt != null); return { id: a.id, w: a.w, l: a.l, t: a.tie, pf: a.pf, pa: a.pa, rt: ss.length ? ss.reduce((s2, r) => s2 + r.rt, 0) / ss.length : null, sos: ss.length ? ss.reduce((s2, r) => s2 + r.sos, 0) / ss.length : null, wr: a.weeksRanked || 0, conf: T(a.id).conf, nt: a.champs, ct: a.confTitles }; });
+    const confs = [...new Set(rows.map(r => r.conf))].sort(); if (cf) rows = rows.filter(r => r.conf === cf);
+    const n = r => Math.max(1, r.w + r.l + (r.t || 0));
+    body = `<div class="box"><h2>${Y ? Y + " teams" : "All-time teams"}</h2><div class="row">${sel("c", [["", "All conferences"], ...confs.map(c => [c, c])], cf)}</div>
+      <p class="tiny muted">Tap a column to sort. Rating = schedule-adjusted margin per game${Y ? "" : " (average of seasons)"}; SOS = average opponent rating.</p>
+      <div class="scroll"><table id="stt"><thead><tr><th data-k="name">Team</th><th data-k="pct" class="n">W-L</th><th data-k="pct" class="n">Pct</th><th data-k="ppg" class="n">PPG</th><th data-k="opp" class="n">Opp</th><th data-k="mar" class="n">Mar</th><th data-k="rt" class="n">Rtg</th><th data-k="sos" class="n">SOS</th><th data-k="wr" class="n">Wks rk</th>${Y ? `<th data-k="fr" class="n">Final</th>` : `<th data-k="ct" class="n">Conf ★</th><th data-k="nt" class="n">Natl ★</th>`}</tr></thead><tbody>
+      ${rows.sort((a, b) => (b.w - b.l) - (a.w - a.l) || (b.pf - b.pa) - (a.pf - a.pa)).map(r => { const p2 = (r.w + (r.t || 0) / 2) / n(r);
+        return `<tr class="link" onclick="location.hash='#/team/${r.id}'" data-name="${esc(T(r.id).name)}" data-pct="${p2 + r.w / 1e4}" data-ppg="${r.pf / n(r)}" data-opp="${-r.pa / n(r)}" data-mar="${(r.pf - r.pa) / n(r)}" data-rt="${r.rt ?? -99}" data-sos="${r.sos ?? -99}" data-wr="${r.wr}" data-fr="${r.fr ? -r.fr : -99}" data-ct="${r.ct || 0}" data-nt="${r.nt || 0}">
+          <td>${team(r.id)}</td><td class="n">${rec(r.w, r.l, r.t)}</td><td class="n">${pct(p2)}</td><td class="n">${(r.pf / n(r)).toFixed(1)}</td><td class="n">${(r.pa / n(r)).toFixed(1)}</td><td class="n">${f1((r.pf - r.pa) / n(r))}</td><td class="n">${f1(r.rt)}</td><td class="n">${f1(r.sos)}</td><td class="n">${r.wr || ""}</td>${Y ? `<td class="n rk">${r.fr ? "#" + r.fr : ""}</td>` : `<td class="n">${r.ct || ""}</td><td class="n">${r.nt || ""}</td>`}</tr>`; }).join("")}
+      </tbody></table></div><p class="small muted">${rows.length} teams</p></div>`;
+  }
+
+  if (tab === "conf") {
+    const C = {}; const cOf = (y, id) => S.confOf(y, id);
+    const get = c => C[c] = C[c] || { c, teams: new Set(), ncw: 0, ncl: 0, fbsW: 0, fbsL: 0, fcsW: 0, fcsL: 0, bw: 0, bl: 0, pw: 0, pl: 0, natl: 0, vs: {}, lv: {} };
+    for (const r of seasons) { const o = get(r.conf); o.teams.add(r.id); o.lv[r.level] = (o.lv[r.level] || 0) + 1; }
+    for (const g of G) { if (!g.w) continue; const ca = cOf(g.y, g.a), ch = cOf(g.y, g.h); if (ca === ch && ca !== "Independent") continue;
+      for (const [me, op, cm, co] of [[g.a, g.h, ca, ch], [g.h, g.a, ch, ca]]) { if (lv !== "All" && S.levelOf(g.y, me) !== lv) continue; const o = get(cm); const won = g.w === me;
+        if (won) o.ncw++; else o.ncl++; const ol = S.levelOf(g.y, op); if (ol === "FBS") { won ? o.fbsW++ : o.fbsL++; } else { won ? o.fcsW++ : o.fcsL++; }
+        if (g.t === "bowl") { won ? o.bw++ : o.bl++; } if (g.t === "po") { won ? o.pw++ : o.pl++; }
+        const v = o.vs[co] = o.vs[co] || { w: 0, l: 0, pf: 0, pa: 0 }; won ? v.w++ : v.l++; v.pf += g.a === me ? g.as : g.hs; v.pa += g.a === me ? g.hs : g.as; } }
+    for (const y in S.champs) if (!Y || +y === Y) for (const l in S.champs[y]) { if (lv !== "All" && l !== lv) continue; const c = cOf(+y, S.champs[y][l].t); get(c).natl++; }
+    const list2 = Object.values(C).filter(o => o.teams.size);
+    const rtAvg = o => { if (!Y) return null; const v = [...o.teams].map(id => (S.season(id, Y) || {}).rt).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const pc = (w, l) => w + l ? w / (w + l) : 0; const cf = q.get("c") || "";
+    body = `<div class="box"><h2>Conferences</h2><p class="tiny muted">Records are against teams from other conferences, including bowls and playoffs. Tap a conference for its details.</p>
+      <div class="scroll"><table id="cft"><thead><tr><th data-k="name">Conference</th><th data-k="n" class="n">Tms</th><th data-k="nc" class="n">Non-conf</th><th data-k="pct" class="n">Pct</th><th data-k="fbs" class="n">vs FBS</th><th data-k="fcs" class="n">vs FCS</th><th data-k="bowl" class="n">Bowls</th><th data-k="po" class="n">Playoff</th><th data-k="natl" class="n">Natl ★</th>${Y ? `<th data-k="rt" class="n">Avg rtg</th>` : ""}</tr></thead><tbody>
+      ${list2.sort((a, b) => pc(b.ncw, b.ncl) - pc(a.ncw, a.ncl)).map(o => { const ra = rtAvg(o); const lvls = Object.keys(o.lv).join("/");
+        return `<tr class="link ${cf === o.c ? "hl" : ""}" data-conf="${esc(o.c)}" data-name="${esc(o.c)}" data-n="${o.teams.size}" data-nc="${o.ncw}" data-pct="${pc(o.ncw, o.ncl)}" data-fbs="${pc(o.fbsW, o.fbsL)}" data-fcs="${pc(o.fcsW, o.fcsL)}" data-bowl="${pc(o.bw, o.bl) + o.bw / 1e3}" data-po="${pc(o.pw, o.pl) + o.pw / 1e3}" data-natl="${o.natl}" data-rt="${ra ?? -99}">
+          <td>${esc(o.c)} <span class="tiny muted">${lvls}</span></td><td class="n">${o.teams.size}</td><td class="n">${rec(o.ncw, o.ncl)}</td><td class="n">${pct(pc(o.ncw, o.ncl))}</td><td class="n">${o.fbsW + o.fbsL ? rec(o.fbsW, o.fbsL) : ""}</td><td class="n">${o.fcsW + o.fcsL ? rec(o.fcsW, o.fcsL) : ""}</td><td class="n">${o.bw + o.bl ? rec(o.bw, o.bl) : ""}</td><td class="n">${o.pw + o.pl ? rec(o.pw, o.pl) : ""}</td><td class="n">${o.natl || ""}</td>${Y ? `<td class="n">${f1(ra)}</td>` : ""}</tr>`; }).join("")}
+      </tbody></table></div></div>`;
+    const o = C[cf];
+    if (o) {
+      const tms = [...o.teams].map(id => { if (Y) { const r = S.season(id, Y) || {}; return { id, w: r.w || 0, l: r.l || 0, cw: r.cw || 0, cl: r.cl || 0, ct: r.confChamp ? 1 : 0, nt: r.champ ? 1 : 0, rt: r.rt }; }
+        const ss = Object.values(S.ts).filter(r => r.id === id && r.conf === cf && (lv === "All" || r.level === lv)); const s2 = f => ss.reduce((a, r) => a + (r[f] || 0), 0); return { id, w: s2("w"), l: s2("l"), cw: s2("cw"), cl: s2("cl"), ct: ss.filter(r => r.confChamp).length, nt: ss.filter(r => r.champ).length }; });
+      const champsBy = S.years.filter(y => !Y || y === Y).map(y => { const r = Object.values(S.ts).find(x => x.y === y && x.conf === cf && x.confChamp); return r ? { y, id: r.id } : null; }).filter(Boolean).reverse();
+      body += `<div class="box" id="confd"><h2>${esc(cf)}</h2>
+        ${champsBy.length ? `<h3>Conference champions</h3><table><tbody>${champsBy.map(c => `<tr><td class="muted small">${c.y}</td><td>${team(c.id)}</td></tr>`).join("")}</tbody></table>` : ""}
+        <h3>Teams${Y ? " in " + Y : " (while in this conference)"}</h3><div class="scroll"><table><thead><tr><th>Team</th><th class="n">W-L</th><th class="n">Conf</th><th class="n">Conf ★</th><th class="n">Natl ★</th>${Y ? `<th class="n">Rtg</th>` : ""}</tr></thead><tbody>
+        ${tms.sort((a, b) => pc(b.cw, b.cl) - pc(a.cw, a.cl) || pc(b.w, b.l) - pc(a.w, a.l)).map(t => `<tr class="link" onclick="location.hash='#/team/${t.id}'"><td>${team(t.id)}</td><td class="n">${rec(t.w, t.l)}</td><td class="n">${rec(t.cw, t.cl)}</td><td class="n">${t.ct || ""}</td><td class="n">${t.nt || ""}</td>${Y ? `<td class="n">${f1(t.rt)}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+        <h3>Against other conferences</h3><div class="scroll"><table><thead><tr><th>Opponent</th><th class="n">W-L</th><th class="n">Pct</th><th class="n">Pts</th></tr></thead><tbody>
+        ${Object.entries(o.vs).sort((a, b) => (b[1].w + b[1].l) - (a[1].w + a[1].l)).map(([c2, v]) => `<tr class="link" data-conf="${esc(c2)}"><td>${esc(c2)}</td><td class="n ${v.w > v.l ? "w" : v.l > v.w ? "l" : ""}">${rec(v.w, v.l)}</td><td class="n">${pct(pc(v.w, v.l))}</td><td class="n small">${v.pf}-${v.pa}</td></tr>`).join("")}</tbody></table></div></div>`;
+    }
+  }
+
+  if (tab === "years") {
+    const rows = S.years.slice().reverse().map(y => { const gs = S.games.filter(g => g.y === y && (lv === "All" || (inLv(y, g.a) && inLv(y, g.h)))); const nn = gs.filter(g => !g.n && g.as !== g.hs);
+      const cross = gs.filter(g => g.w && S.levelOf(y, g.a) !== S.levelOf(y, g.h)); const fcsW = cross.filter(g => S.levelOf(y, g.w) === "FCS").length;
+      return { y, n: gs.length, ppg: gs.length ? gs.reduce((s2, g) => s2 + g.as + g.hs, 0) / gs.length : 0, home: nn.length ? nn.filter(g => g.hs > g.as).length / nn.length : null, ups: gs.filter(isUpset).length, rr: gs.filter(g => g.ar && g.hr).length, so: gs.filter(g => Math.min(g.as, g.hs) === 0).length, close: gs.filter(g => Math.abs(g.as - g.hs) <= 3).length, cross: cross.length, fcsW, ch: S.champs[y] || {} }; });
+    body = `<div class="box"><h2>Season by season</h2><div class="row">${segBtns("lv", [["All", "All"], ["FBS", "FBS"], ["FCS", "FCS"]], lv)}</div>
+      <div class="scroll"><table><thead><tr><th>Year</th><th class="n">Games</th><th class="n">Pts/gm</th><th class="n">Home win</th><th class="n">Upsets</th><th class="n">Ranked v ranked</th><th class="n">Within 3</th><th class="n">Shutouts</th><th class="n">FCS over FBS</th><th>FBS champ</th><th>FCS champ</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${r.y}</td><td class="n">${r.n}</td><td class="n">${r.ppg.toFixed(1)}</td><td class="n">${r.home == null ? "—" : Math.round(r.home * 100) + "%"}</td><td class="n">${r.ups}</td><td class="n">${r.rr}</td><td class="n">${r.close}</td><td class="n">${r.so}</td><td class="n">${r.cross ? r.fcsW + "/" + r.cross : ""}</td><td>${r.ch.FBS ? team(r.ch.FBS.t) : ""}</td><td>${r.ch.FCS ? team(r.ch.FCS.t) : ""}</td></tr>`).join("")}
+      </tbody></table></div><p class="tiny muted">Pts/gm = both teams combined. Home win = share of non-neutral games won by the home team. FCS over FBS = FCS wins out of all FBS vs FCS games.</p></div>`;
+  }
+  return head + body;
 };
-Pages.records.after = () => bindSeg("#/records");
+Pages.stats.after = (q) => { bindSeg("#/stats"); bindParams("#/stats"); sortable("stt"); sortable("cft"); const cd = $("#confd"); if (cd) setTimeout(() => cd.scrollIntoView({ block: "start" }), 0);
+  document.querySelectorAll("tr[data-conf]").forEach(tr => tr.addEventListener("click", () => { const p = new URLSearchParams(location.hash.split("?")[1] || ""); p.set("t", "conf"); p.set("c", tr.dataset.conf); location.hash = "#/stats?" + p; })); };
+
 
 // ---------- Import (one week or a whole pile of weeks at once) ----------
 Pages.import = () => {
@@ -702,7 +793,7 @@ Pages.data.after = () => {
 };
 
 // ---------- Router ----------
-const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/records", "Records"], ["#/h2h", "Compare"], ["#/rivals", "Rivals"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
+const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/stats", "Stats"], ["#/h2h", "Compare"], ["#/rivals", "Rivals"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
 function render(keepScroll) {
   const h = location.hash || "#/"; const [path, qs] = h.split("?"); const q = new URLSearchParams(qs || "");
   const parts = path.replace(/^#\/?/, "").split("/"); const name = parts[0] || "home"; const arg = parts[1];
