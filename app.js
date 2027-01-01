@@ -100,7 +100,7 @@ function noData() { return `<div class="box"><h2>No games yet</h2><p>Import a we
 const rivKey = (a, b) => [a, b].sort().join("|");
 function rivals() { return (App.db.rivals || []).filter(r => App.teams[r.a] && App.teams[r.b]); }
 function isRival(a, b) { return rivals().some(r => rivKey(r.a, r.b) === rivKey(a, b)); }
-async function addRival(a, b, tier) { if (!a || !b || a === b || isRival(a, b)) return; (App.db.rivals = App.db.rivals || []).push({ a, b, at: Date.now(), tier: tier || "major" }); await save(); }
+async function addRival(a, b, tier) { if (!a || !b || a === b || isRival(a, b)) return; (App.db.rivals = App.db.rivals || []).push({ a, b, at: Date.now(), tier: tier || "minor" }); await save(); }
 function rivalOf(a, b) { return (App.db.rivals || []).find(r => rivKey(r.a, r.b) === rivKey(a, b)); }
 async function setRival(a, b, patch) { const r = rivalOf(a, b); if (r) { Object.assign(r, patch); await save(); } }
 // Type-to-find team box: a text field with suggestions; resolves "Name (CODE)", a name or a code.
@@ -312,8 +312,8 @@ Pages.team = (q, id) => {
     ${st.current ? `<div class="tile"><b class="${st.current.r === "w" ? "w" : "l"}">${st.current.n}${st.current.r.toUpperCase()}</b><span>current streak</span></div>` : ""}
     <div class="tile"><b>${st.longestW.length}</b><span>longest win streak</span></div>
   </div>` : `<div class="empty">No games yet.</div>`}
-  ${(() => { const rr = rivals().filter(r => r.a === id || r.b === id).sort((x, y) => (y.pin ? 1 : 0) - (x.pin ? 1 : 0) || ((x.tier || "major") === "major" ? 0 : 1) - ((y.tier || "major") === "major" ? 0 : 1)); const rv = rr.map(r => r.a === id ? r.b : r.a); const tierOf = o => (rivalOf(id, o) || {}).tier || "major"; if (!rv.length) return "";
-    return `<div class="box"><h2>Rivals</h2><table><tbody>${rv.map(o => { const h = S.h2h(id, o); return `<tr class="link" onclick="location.hash='#/h2h?a=${id}&b=${o}'"><td>${team(o)}${tierOf(o) === "minor" ? ' <span class="tiny muted">minor</span>' : ""}</td><td class="n ${h.w > h.l ? "w" : h.l > h.w ? "l" : ""}">${h.games.length ? rec(h.w, h.l, h.t) : '<span class="muted small">not played</span>'}</td></tr>`; }).join("")}</tbody></table></div>`; })()}
+  ${(() => { const rr = rivals().filter(r => r.a === id || r.b === id).sort((x, y) => (y.pin ? 1 : 0) - (x.pin ? 1 : 0) || (x.tier === "major" ? 0 : 1) - (y.tier === "major" ? 0 : 1)); const rv = rr.map(r => r.a === id ? r.b : r.a); const tierOf = o => (rivalOf(id, o) || {}).tier || "minor"; if (!rv.length) return "";
+    return `<div class="box"><h2>Rivals</h2><table><tbody>${rv.map(o => { const h = S.h2h(id, o); return `<tr class="link" onclick="location.hash='#/h2h?a=${id}&b=${o}'"><td>${team(o)}${tierOf(o) === "major" ? ' <span class="tag gold">Main</span>' : ""}</td><td class="n ${h.w > h.l ? "w" : h.l > h.w ? "l" : ""}">${h.games.length ? rec(h.w, h.l, h.t) : '<span class="muted small">not played</span>'}</td></tr>`; }).join("")}</tbody></table></div>`; })()}
   ${seasons.length ? `<div class="box"><h2>Seasons</h2><div class="scroll"><table><thead><tr><th>Year</th><th class="n">W-L</th><th class="n">Conf</th><th class="n hide-sm">PF-PA</th><th class="n">Final</th><th class="n">Rating</th><th class="n hide-sm">SOS</th><th>Postseason</th></tr></thead><tbody>
     ${seasons.map(r => `<tr class="link ${r.y === y ? "hl" : ""}" onclick="location.hash='#/team/${id}?y=${r.y}'"><td>${r.y}</td><td class="n">${rec(r.w, r.l, r.tie)}</td><td class="n">${rec(r.cw, r.cl)}</td><td class="n hide-sm">${r.pf}-${r.pa}</td><td class="n rk">${r.finalRank ? "#" + r.finalRank : ""}</td><td class="n">${f1(r.rt)}</td><td class="n hide-sm">${f1(r.sos)}</td><td class="small">${[r.confChamp ? "Conf champs" : "", postShort(r) === "Conf champs" ? "" : postShort(r)].filter(Boolean).join(" · ")}</td></tr>`).join("")}
   </tbody></table></div></div>` : ""}
@@ -370,22 +370,22 @@ function pollChart(S, id, y) {
 
 Pages.rivals = (q) => {
   const S = stats(); const sort = q.get("s") || "even"; const edit = q.get("edit") === "1";
-  const list = rivals().map(r => { const h = S.h2h(r.a, r.b); const n = h.games.length; const last = n ? h.games[n - 1] : null; return { ...r, tier: r.tier || "major", h, n, last, gap: n ? Math.abs(h.w - h.l) / n : null }; });
+  const list = rivals().map(r => { const h = S.h2h(r.a, r.b); const n = h.games.length; const last = n ? h.games[n - 1] : null; return { ...r, tier: r.tier || "minor", h, n, last, gap: n ? Math.abs(h.w - h.l) / n : null }; });
   const sorters = { even: (x, y) => (x.gap ?? 9) - (y.gap ?? 9) || y.n - x.n, lop: (x, y) => (y.gap ?? -1) - (x.gap ?? -1) || y.n - x.n, played: (x, y) => y.n - x.n, recent: (x, y) => (y.last ? y.last.y * 1000 + y.last.k : 0) - (x.last ? x.last.y * 1000 + x.last.k : 0) };
   list.sort(sorters[sort] || sorters.even);
   const line = r => { const { h } = r; const lead = h.w > h.l ? r.a : h.l > h.w ? r.b : null;
     return `<div class="rl" data-go="#/h2h?a=${r.a}&b=${r.b}"><span class="ta ${lead === r.a ? "win" : ""}">${team(r.a)}</span><b class="num rs">${h.w}-${h.l}${h.t ? "-" + h.t : ""}</b><span class="tb ${lead === r.b ? "win" : ""}">${team(r.b)}</span>
-      ${edit ? `<span class="ctl"><button data-pin="${r.a}|${r.b}" class="${r.pin ? "on" : ""}" title="Pin to top">📌</button><button data-tier="${r.a}|${r.b}" title="Switch major/minor">${r.tier === "major" ? "→Min" : "→Maj"}</button><button data-rm="${r.a}|${r.b}" title="Remove">✕</button></span>` : ""}</div>`; };
+      ${edit ? `<span class="ctl"><button data-pin="${r.a}|${r.b}" class="${r.pin ? "on" : ""}" title="Pin to top">📌</button><button data-tier="${r.a}|${r.b}" class="${r.tier === "major" ? "on" : ""}" title="Main rival">${r.tier === "major" ? "★ Main" : "☆ Main"}</button><button data-rm="${r.a}|${r.b}" title="Remove">✕</button></span>` : ""}</div>`; };
   const sect = (title, rows, id) => rows.length ? `<div class="box" id="${id}"><h2>${title} (${rows.length})</h2>${rows.map(line).join("")}</div>` : "";
-  const pinned = list.filter(r => r.pin), major = list.filter(r => !r.pin && r.tier === "major"), minor = list.filter(r => !r.pin && r.tier === "minor");
-  const draft = App.rivDraft = App.rivDraft || { a: null, bs: [null], tier: "major" };
+  const pinned = list.filter(r => r.pin), major = list.filter(r => !r.pin && r.tier === "major"), minor = list.filter(r => !r.pin && r.tier !== "major");
+  const draft = App.rivDraft = App.rivDraft || { a: null, bs: [null], tier: "minor" };
   return `<div class="box"><h2>Add rivalries</h2>${teamDatalist(S)}
     <div class="rv-add"><div class="row"><span class="small muted" style="width:46px">Team</span>${teamField('data-ra="1"', draft.a)}</div>
       ${draft.bs.map((bId, i) => `<div class="row"><span class="small muted" style="width:46px">${i ? "" : "vs"}</span>${teamField(`data-rb="${i}"`, bId)}${i === draft.bs.length - 1 ? `<button class="btn small" id="moreB" title="Add another rival">+</button>` : ""}</div>`).join("")}
-      <div class="row">${segBtns2("tier", [["major", "Major"], ["minor", "Minor"]], draft.tier)}<button class="btn small gold" id="addRiv">Add${draft.bs.length > 1 ? " " + draft.bs.length : ""}</button></div></div>
+      <div class="row">${segBtns2("tier", [["minor", "Rivalry"], ["major", "★ Main rival"]], draft.tier)}<button class="btn small gold" id="addRiv">Add${draft.bs.length > 1 ? " " + draft.bs.length : ""}</button></div></div>
     <p class="tiny muted">Type to search. Tap + to give one team several rivals at once.</p></div>
-  ${list.length ? `<div class="box"><h2>Sort</h2><div class="row">${segBtns("s", [["even", "Most even"], ["lop", "Most lopsided"], ["played", "Most played"], ["recent", "Latest"]], sort)}<a class="btn small ${edit ? "gold" : ""}" href="#/rivals?s=${sort}${edit ? "" : "&edit=1"}">${edit ? "Done" : "Edit"}</a></div>${edit ? `<p class="tiny muted">📌 pins a rivalry to the top · →Min / →Maj moves it · ✕ removes it.</p>` : ""}</div>
-    ${sect("📌 Pinned", pinned, "rp")}${sect("Major rivalries", major, "rmj")}${sect("Minor rivalries", minor, "rmn")}` : `<div class="empty">No rivalries yet. Add some above.</div>`}`;
+  ${list.length ? `<div class="box"><h2>Sort</h2><div class="row">${segBtns("s", [["even", "Most even"], ["lop", "Most lopsided"], ["played", "Most played"], ["recent", "Latest"]], sort)}<a class="btn small ${edit ? "gold" : ""}" href="#/rivals?s=${sort}${edit ? "" : "&edit=1"}">${edit ? "Done" : "Edit"}</a></div>${edit ? `<p class="tiny muted">📌 pins a rivalry to the top · ★ Main makes it a main rival (tap again to undo) · ✕ removes it.</p>` : ""}</div>
+    ${sect("📌 Pinned", pinned, "rp")}${sect("★ Main rivals", major, "rmj")}${sect("Rivalries", minor, "rmn")}` : `<div class="empty">No rivalries yet. Add some above.</div>`}`;
 };
 function segBtns2(name, opts, cur) { return `<span class="seg">${opts.map(o => `<button data-seg2="${name}" data-v="${esc(o[0])}" aria-pressed="${String(o[0]) === String(cur)}">${esc(o[1])}</button>`).join("")}</span>`; }
 Pages.rivals.after = (q) => { bindSeg("#/rivals"); const d = App.rivDraft;
@@ -397,10 +397,10 @@ Pages.rivals.after = (q) => { bindSeg("#/rivals"); const d = App.rivDraft;
     d.a = teamFromField(ra.value); document.querySelectorAll("[data-rb]").forEach(el => { d.bs[+el.dataset.rb] = teamFromField(el.value); });
     if (!d.a) { toast("Type the first team."); return; } const bs = [...new Set(d.bs.filter(x => x && x !== d.a))]; if (!bs.length) { toast("Type at least one rival."); return; }
     let n = 0; for (const b of bs) if (!isRival(d.a, b)) { await addRival(d.a, b, d.tier); n++; } else await setRival(d.a, b, { tier: d.tier });
-    toast(`Added ${n} ${d.tier} rivalr${n === 1 ? "y" : "ies"}.`); App.rivDraft = { a: d.a, bs: [null], tier: d.tier }; render(true); });
+    toast(`Added ${n} ${d.tier === "major" ? "main rival" + (n === 1 ? "" : "s") : "rivalr" + (n === 1 ? "y" : "ies")}.`); App.rivDraft = { a: d.a, bs: [null], tier: "minor" }; render(true); });
   const pair = el => el.split("|");
   document.querySelectorAll("[data-pin]").forEach(b => b.addEventListener("click", async e => { e.stopPropagation(); const [x, y] = pair(b.dataset.pin); const r = rivalOf(x, y); await setRival(x, y, { pin: !r.pin }); render(true); }));
-  document.querySelectorAll("[data-tier]").forEach(b => b.addEventListener("click", async e => { e.stopPropagation(); const [x, y] = pair(b.dataset.tier); const r = rivalOf(x, y); await setRival(x, y, { tier: (r.tier || "major") === "major" ? "minor" : "major" }); render(true); }));
+  document.querySelectorAll("[data-tier]").forEach(b => b.addEventListener("click", async e => { e.stopPropagation(); const [x, y] = pair(b.dataset.tier); const r = rivalOf(x, y); await setRival(x, y, { tier: r.tier === "major" ? "minor" : "major" }); render(true); }));
   document.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", async e => { e.stopPropagation(); const [x, y] = pair(b.dataset.rm); if (!confirm(`Remove ${T(x).name} vs ${T(y).name}?`)) return; await removeRival(x, y); render(true); }));
   document.querySelectorAll(".rl[data-go]").forEach(c => c.addEventListener("click", e => { if (e.target.closest("a,button")) return; location.hash = c.dataset.go; })); };
 
@@ -431,7 +431,7 @@ Pages.h2h = (q) => {
           ${two("Upsets", ups(a), ups(b))}${two("Biggest win", marg(a) ?? "—", marg(b) ?? "—")}${two("Longest streak", streak(a), streak(b))}
           ${two("Postseason wins", G2.filter(g => g.post && g.w === a).length, G2.filter(g => g.post && g.w === b).length)}</tbody></table>
           <p class="tiny muted" style="text-align:center">${esc(T(a).code)}: ${where(a)}</p>`; })() : ""}
-      <div class="row" style="justify-content:center;margin:6px 0">${isRival(a, b) ? `${segBtns2("rtier", [["major", "Major rivalry"], ["minor", "Minor rivalry"]], (rivalOf(a, b).tier || "major"))}<button class="btn small" id="rivB">Remove</button>` : `<button class="btn small" id="rivB">☆ Mark as rivalry</button>`}</div>
+      <div class="row" style="justify-content:center;margin:6px 0">${isRival(a, b) ? `${segBtns2("rtier", [["minor", "Rivalry"], ["major", "★ Main rival"]], (rivalOf(a, b).tier || "minor"))}<button class="btn small" id="rivB">Remove</button>` : `<button class="btn small" id="rivB">☆ Mark as rivalry</button>`}</div>
       ${r.games.length ? `<details class="meets" ${r.games.length <= 5 ? "open" : ""}><summary>Previous meetings (${r.games.length})</summary>${r.games.slice().reverse().map(g => meetRow(g, a)).join("")}</details>` : `<div class="empty">They haven't played yet.</div>`}</div>
       <div class="box"><h2>Side by side</h2><table><tbody>
       ${row("All-time", rec(A.w || 0, A.l || 0), rec(B.w || 0, B.l || 0))}${row("Win %", pct(A.pct), pct(B.pct))}${row("Points per game", A.w + A.l ? ((A.pf / (A.w + A.l + A.tie)).toFixed(1)) : "—", B.w + B.l ? ((B.pf / (B.w + B.l + B.tie)).toFixed(1)) : "—")}
@@ -837,6 +837,7 @@ window.addEventListener("hashchange", () => render());
   try { App.db = (await Store.get("db")) || Core.emptyDB(); } catch (e) { App.db = Core.emptyDB(); }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   await loadTeams();
+  if (App.db.rivals && !App.db.rivV2) { App.db.rivals.forEach(r => { r.tier = "minor"; }); App.db.rivV2 = 1; await save(); }
   try { const m = Core.fixPostseasonYears(App.db); if (m) { await save(); toast(`Moved ${m} late-postseason games back to their season.`); } } catch (e) { console.error(e); }
   try { const n = Core.dedupe(App.db); if (n) { await save(); toast(`Cleaned up ${n} out-of-date game${n > 1 ? "s" : ""} from a repeated week.`); } } catch (e) { console.error(e); }
   render();
