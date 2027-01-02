@@ -122,3 +122,8 @@ details.meets>summary{font:12px var(--px);color:var(--gold2);cursor:pointer;marg
 .rl .win{font-weight:700}.rl .rs{font:13px var(--px);flex:none;padding:0 4px}
 .rl .ctl{display:flex;gap:2px;flex:none}.rl .ctl button{border:1px solid var(--bg3);background:var(--bg2);font:10px var(--px);padding:3px 5px;cursor:pointer}
 .rl .ctl button.on{background:var(--gold)}
+.sgwrap{padding-bottom:6px}.sg{display:grid;gap:1px;width:max-content}
+.sgc{width:14px;height:14px}.sgc.h{font:8px var(--ui);color:var(--muted);text-align:center;line-height:14px;overflow:visible;white-space:nowrap}.sgc.h.r{text-align:right;padding-right:3px;width:22px}
+.sgc.e{background:var(--bg2);cursor:pointer}.sgc.imp{background:#3a4a63}.sgc.x{background:transparent}
+.sgc.f{background:rgba(216,196,142,var(--a));cursor:pointer}.sgc.nw{outline:2px solid var(--gold2);outline-offset:-2px;background:rgba(123,224,138,var(--a))}
+.sgc.sel{outline:2px solid #fff;outline-offset:-1px;position:relative;z-index:1}

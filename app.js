@@ -536,6 +536,45 @@ Pages.post = (q) => {
 };
 Pages.post.after = (q) => { bindParams("#/post"); bindSeg("#/post"); const v = q.get("v"); if (v) { try { localStorage.setItem("postView", v); } catch (e) {} } };
 
+// ---------- Scorigami: every final score ever, winning score across, losing score down ----------
+Pages.scorigami = (q) => {
+  const S = stats(); if (!S.games.length) return noData();
+  const lv = q.get("lv") || "All", yv = q.get("y") || "all"; const Y = yv === "all" ? null : +yv;
+  const inLv = (y, id) => lv === "All" || S.levelOf(y, id) === lv;
+  const all = S.games.filter(g => lv === "All" || (inLv(g.y, g.a) && inLv(g.y, g.h))).slice().sort((a, b) => a.y - b.y || a.k - b.k);
+  const cell = {}; const first = {}; // "W-L" -> games; first game ever with that score (across all seasons)
+  for (const g of all) { const w = Math.max(g.as, g.hs), l = Math.min(g.as, g.hs), k = w + "-" + l; if (!first[k]) first[k] = g; if (!Y || g.y === Y) (cell[k] = cell[k] || []).push(g); }
+  const maxW = Math.max(14, ...all.map(g => Math.max(g.as, g.hs))), maxL = Math.max(7, ...all.map(g => Math.min(g.as, g.hs)));
+  const maxN = Math.max(1, ...Object.values(cell).map(v => v.length));
+  const news = Object.entries(first).filter(([k, g]) => !Y || g.y === Y).map(([k, g]) => ({ k, g })).sort((a, b) => b.g.y - a.g.y || b.g.k - a.g.k);
+  const picked = q.get("s"); const seasonsNew = {}; Object.values(first).forEach(g => seasonsNew[g.y] = (seasonsNew[g.y] || 0) + 1);
+  const impossible = (w, l) => w === 1 || l === 1; // a team can score 0, 2, 3... but not 1
+  let grid = `<div class="sg" style="grid-template-columns:22px repeat(${maxW + 1},14px)"><div class="sgc h"></div>${Array.from({ length: maxW + 1 }, (_, w) => `<div class="sgc h">${w % 5 === 0 ? w : ""}</div>`).join("")}`;
+  for (let l = 0; l <= maxL; l++) {
+    grid += `<div class="sgc h r">${l % 5 === 0 ? l : ""}</div>`;
+    for (let w = 0; w <= maxW; w++) {
+      if (l > w) { grid += `<div class="sgc x"></div>`; continue; }
+      const k = w + "-" + l, n = (cell[k] || []).length;
+      if (!n) { grid += `<div class="sgc ${impossible(w, l) ? "imp" : "e"}${picked === k ? " sel" : ""}" ${impossible(w, l) ? "" : `data-s="${k}"`}></div>`; continue; }
+      const a = 0.25 + 0.75 * Math.log(1 + n) / Math.log(1 + maxN); const isNew = Y && first[k].y === Y;
+      grid += `<div class="sgc f${isNew ? " nw" : ""}${picked === k ? " sel" : ""}" data-s="${k}" style="--a:${a.toFixed(2)}" title="${k}: ${n}"></div>`;
+    }
+  }
+  grid += `</div>`;
+  const pick = picked && cell[picked] ? cell[picked] : picked ? [] : null;
+  const gl = g => `${team(g.w || g.a)} ${Math.max(g.as, g.hs)}-${Math.min(g.as, g.hs)} ${team(g.l || g.h)} <span class="muted small">${g.y} ${esc(g.label)}</span>`;
+  return `<div class="box"><h2>Scorigami</h2><div class="row">${sel("y", [["all", "All seasons"], ...S.years.slice().reverse().map(x => [x, x])], yv)}${segBtns("lv", [["All", "All"], ["FBS", "FBS"], ["FCS", "FCS"]], lv)}</div>
+    <div class="tiles" style="margin-top:10px"><div class="tile"><b>${Object.keys(cell).length}</b><span>different final scores${Y ? " in " + Y : ""}</span></div><div class="tile"><b>${news.length}</b><span>${Y ? "new scorigamis in " + Y : "scorigamis (firsts)"}</span></div><div class="tile"><b>${Object.values(cell).reduce((a, v) => a + v.length, 0)}</b><span>games</span></div></div></div>
+  <div class="box"><h2>Final scores</h2><p class="tiny muted">Winning score across, losing score down. Darker = more common${Y ? "; gold outline = first time ever, in " + Y : ""}. Gray = impossible. Tap a square.</p>
+    <div class="tiny muted" style="margin:4px 0 2px 24px">Winning score →</div><div style="display:flex"><div class="tiny muted" style="writing-mode:vertical-rl;transform:rotate(180deg);margin-right:2px">Losing score →</div><div class="scroll sgwrap" style="flex:1;min-width:0">${grid}</div></div>
+    ${pick ? `<div id="sgpick"><h3>${esc(picked)}: ${pick.length ? pick.length + " game" + (pick.length > 1 ? "s" : "") : "never happened"}${pick.length && first[picked] ? "" : ""}</h3>${pick.length ? `<table><tbody>${pick.slice().reverse().map(g => `<tr><td>${gl(g)}${first[picked] === g ? ' <span class="upset">first</span>' : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="small muted">No game has ended ${esc(picked)}${Y ? " in " + Y : ""} yet.</p>`}</div>` : ""}</div>
+  <div class="box"><h2>${Y ? "Scorigamis in " + Y : "Latest scorigamis"}</h2>${news.length ? `<table><tbody>${news.slice(0, Y ? 100 : 25).map(x => `<tr class="link" data-s="${x.k}"><td class="n rk">${x.k}</td><td>${gl(x.g)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">None.</div>`}
+    ${Y ? "" : `<p class="tiny muted">New scores per season: ${Object.entries(seasonsNew).sort((a, b) => b[0] - a[0]).map(([y, n]) => `${y}: ${n}`).join(" · ")}</p>`}</div>`;
+};
+Pages.scorigami.after = (q) => { bindParams("#/scorigami"); bindSeg("#/scorigami");
+  document.querySelectorAll("[data-s]").forEach(c => c.addEventListener("click", () => { const p = new URLSearchParams(location.hash.split("?")[1] || ""); p.set("s", c.dataset.s); history.replaceState(null, "", "#/scorigami?" + p); render(true); const pk = $("#sgpick"); if (pk) pk.scrollIntoView({ block: "nearest" }); }));
+  const sel2 = document.querySelector(".sgc.sel"), wr = document.querySelector(".sgwrap"); if (sel2 && wr) wr.scrollLeft = Math.max(0, sel2.offsetLeft - wr.clientWidth / 2); };
+
 // ---------- Stats (replaces Records): Leaders · Games · Teams · Conferences · Seasons ----------
 Pages.records = (q) => { location.replace("#/stats" + (q.toString() ? "?" + q.toString() : "")); return ""; };
 Pages.stats = (q) => {
@@ -817,7 +856,7 @@ Pages.data.after = () => {
 };
 
 // ---------- Router ----------
-const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/stats", "Stats"], ["#/h2h", "Compare"], ["#/rivals", "Rivals"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
+const NAV = [["#/", "Home"], ["#/coach", "Coach"], ["#/standings", "Standings"], ["#/teams", "Teams"], ["#/polls", "Polls"], ["#/post", "Postseason"], ["#/stats", "Stats"], ["#/scorigami", "Scorigami"], ["#/h2h", "Compare"], ["#/rivals", "Rivals"], ["#/week", "Results"], ["#/import", "Import"], ["#/data", "Data"]];
 function render(keepScroll) {
   const h = location.hash || "#/"; const [path, qs] = h.split("?"); const q = new URLSearchParams(qs || "");
   const parts = path.replace(/^#\/?/, "").split("/"); const name = parts[0] || "home"; const arg = parts[1];
